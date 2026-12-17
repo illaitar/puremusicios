@@ -1,5 +1,5 @@
 {
-  "originHash" : "a7e1a7e6e6819be3a552bd553c2767d4da5803008d9babae0f9c04a1883e8086",
+  "originHash" : "e75faf4be25aec2f73fa29148ed11fde8fb9a4fc2ce787aa1e54045f5d999c05",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/alexeichhorn/YouTubeKit",
       "state" : {
-        "revision" : "7e06ef7aa5bf3498491dd2318cb3b2fb829d87d8",
-        "version" : "0.4.11"
+        "revision" : "7618e15c0fe10c8b0aff86b7241cd90cbe447f35",
+        "version" : "0.4.12"
       }
     }
   ],

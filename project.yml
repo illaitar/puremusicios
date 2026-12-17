@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.2"
-    CURRENT_PROJECT_VERSION: "30"
+    CURRENT_PROJECT_VERSION: "31"
 packages:
   Core:
     path: Packages/Core
@@ -19,7 +19,7 @@ packages:
     path: Packages/Packer
   YouTubeKit:
     url: https://github.com/alexeichhorn/YouTubeKit
-    exactVersion: 0.4.11
+    exactVersion: 0.4.12
   Sourcing:
     path: Packages/Sourcing
   Downloader:
