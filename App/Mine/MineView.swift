@@ -266,6 +266,9 @@ private struct MineTracks: View {
                     sorting.set(filters: filters.symmetricDifference([filter]), for: SortScreen<TrackSortKey>.tracks.id)
                 }
             }
+            if !narrowed, app.downloadJobs.paused, app.downloadJobs.counts.total > 0 {
+                Button("Продолжить загрузки") { Task { await app.downloadJobs.resume() } }
+            }
             if !downloads.isEmpty {
                 Section {
                     ForEach(downloads) { candidate in
@@ -275,7 +278,11 @@ private struct MineTracks: View {
                     HStack {
                         Text("Загрузки · \(downloads.count)")
                         Spacer()
-                        Button("Остановить все") { app.board.stopAll() }
+                        Button("Остановить все") {
+                            app.downloadJobs.stopAll()
+                            app.backgroundDownloads.stopAll()
+                            app.board.stopAll()
+                        }
                             .font(.footnote.weight(.semibold))
                             .textCase(nil)
                     }

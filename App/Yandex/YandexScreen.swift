@@ -143,6 +143,8 @@ struct DownloadJobsSection: View {
                     LabeledContent("Повтор после сбоя", value: next.formatted(date: .omitted, time: .standard))
                 }
                 if jobs.paused {
+                    Text("Загрузки на паузе до нажатия «Продолжить», даже после перезапуска.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button("Продолжить") { Task { await jobs.resume() } }
                 } else if counts.left > 0 {
                     Button("Остановить загрузки") {
