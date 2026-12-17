@@ -483,8 +483,7 @@ actor LocalEngine {
             attached = true
         }
         if !sameFormat(target) {
-            // После паузы граф всё ещё подготовлен. Полностью остановить его перед сменой формата шин.
-            engine.stop()
+            if engine.isRunning { engine.stop() }
             reclaim(force: true)
             engine.connect(player, to: unit, format: target)
             SpeedStage.wire(engine, from: unit, through: timePitch, rate: rate, format: target)   // план 26
