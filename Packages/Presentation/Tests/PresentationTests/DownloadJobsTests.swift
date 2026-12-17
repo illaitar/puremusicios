@@ -56,6 +56,31 @@ struct DownloadJobsTests {
         r.fake.calls.filter { $0 == "save:\(id)@\(DownloadJobs.group)" }.count
     }
 
+    @Test func userPauseSurvivesRelaunchUntilExplicitResume() async throws {
+        let r = try rig()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func launch() -> DownloadJobs {
+            DownloadJobs(store: r.store, board: SaveBoard(downloads: r.fake.downloads), defaults: defaults)
+        }
+        let initial = launch()
+        #expect(!initial.paused)
+        try seed(r, "a", minutes: 0)
+        initial.stopAll()
+        let restarted = launch()
+        await restarted.start()
+        await restarted.pump()
+        #expect(restarted.paused)
+        #expect(saves(r, "a") == 0)
+        #expect(restarted.counts.left == 1)
+        await restarted.resume()
+        #expect(await eventually { saves(r, "a") == 1 })
+        #expect(!launch().paused)
+        defaults.removePersistentDomain(forName: suite)
+        #expect(launch().paused)
+    }
+
     @Test func threeAtATimeFreshestFirstNextAfterAFinish() async throws {
         let r = try rig()
         for (index, id) in ["a", "b", "c", "d"].enumerated() { try seed(r, id, minutes: Double(index)) }
