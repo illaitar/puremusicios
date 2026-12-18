@@ -107,30 +107,21 @@ final class AppModel {
     let sorting = SortMemory()
     /// Вся библиотека — музыка и подкасты (план 26), новые сверху: ✓ сохранённого, очередь и «Сейчас играет»,
     /// поиск скачанного по ключу. Списки и подборки берут `tracks` (музыка) или `podcasts`.
-    private(set) var libraryTracks: [LibraryTrack] = []
-    /// Музыка библиотеки (план 26: без подкастов), новые сверху: «Треки», радио, волна, перемешать, переходы, текст.
-    private(set) var tracks: [LibraryTrack] = []
-    /// План 26: подкасты библиотеки, новые сверху («Моё» → «Подкасты»).
-    private(set) var podcasts: [LibraryTrack] = []
+    let libraryState = AppLibraryState()
+    var libraryTracks: [LibraryTrack] { libraryState.allTracks }
+    var tracks: [LibraryTrack] { libraryState.music }
+    var podcasts: [LibraryTrack] { libraryState.podcasts }
     /// План 26: продолжение и «прослушано» по id подкаста (AppModel+Podcasts).
     var podcastStates: [String: PodcastState] = [:]
     /// План 26: скорость подкастов, одна на все (музыка — всегда 1×).
     var podcastSpeed: Double = PodcastSpeed.stored()
     /// План 26: когда писать продолжение — по снимкам плеера.
     @ObservationIgnored var podcastProgress = PodcastProgress()
-    /// Исполнители библиотеки по алфавиту («Моё» → «Исполнители», поиск).
-    private(set) var artists: [LibraryArtist] = []
-    /// Альбомы библиотеки, новые сверху.
-    private(set) var albums: [LibraryAlbum] = []
-    @ObservationIgnored private var libraryTrackBySourceKey: [String: LibraryTrack] = [:]
-    @ObservationIgnored private var musicIndexByID: [String: Int] = [:]
-    @ObservationIgnored private var librarySnapshotGeneration = 0
-    /// Почему библиотека не читается (подписка повторяется сама; первое удачное чтение снимает причину).
-    var libraryError: String? { tracksError ?? albumsError }
-    private var tracksError: String?
-    private var albumsError: String?
-    /// Почему не удалился трек (свайп или меню трека).
+    var artists: [LibraryArtist] { libraryState.artists }
+    var albums: [LibraryAlbum] { libraryState.albums }
+    var libraryError: String? { libraryState.error }
     private(set) var deleteError: String?
+
     let navigation = AppNavigation()
 
     /// `store` уже открыт и подметён (`AppBoot.start`).
@@ -274,11 +265,11 @@ final class AppModel {
     /// из библиотеки, остальное — потоком из источника, который выбрал StreamRouter.
     func listen(_ candidate: Candidate) {
         leaveRadio()
-        if let track = libraryTrackBySourceKey[libraryKey(for: candidate)] {
+        if let track = libraryState.tracksBySourceKey[libraryKey(for: candidate)] {
             // План 26: скачанный подкаст — один, с места остановки; музыка — библиотекой с него.
             if track.isPodcast {
                 playPodcast(track)
-            } else if let music = musicIndexByID[track.id] {
+            } else if let music = libraryState.musicIndexByID[track.id] {
                 play(tracks, startAt: music)
             }
             return
@@ -305,7 +296,7 @@ final class AppModel {
     /// То же для строки: скачанная (и сохранённая с другого источника) — файлом, иначе — потоком; ссылка добудется,
     /// когда он станет следующим. saved — трек, найденный страницей альбома (LibraryMatch).
     func queue(_ candidate: Candidate, _ placement: QueuePlacement, saved: LibraryTrack? = nil) {
-        if let track = saved ?? libraryTrackBySourceKey[libraryKey(for: candidate)] {
+        if let track = saved ?? libraryState.tracksBySourceKey[libraryKey(for: candidate)] {
             queue(track, placement)
             return
         }
@@ -474,91 +465,13 @@ final class AppModel {
         }
     }
 
-    /// Сбой чтения базы не замораживает «Моё» и ✓ навсегда: ошибка видна, подписка повторяется (1, 2, 5, 10, 30 с),
-    /// первое удачное чтение её снимает. Треки и альбомы — две подписки, у каждой своя ошибка.
-    private func applyLibrarySnapshot(all: [LibraryTrack], music: [LibraryTrack], podcasts: [LibraryTrack],
-                                      artists: [LibraryArtist], sourceKeys: Set<String>,
-                                      bySourceKey: [String: LibraryTrack], musicIndex: [String: Int]) {
-        libraryTracks = all
-        libraryTrackBySourceKey = bySourceKey
-        musicIndexByID = musicIndex
-        board.savedKeys = sources.aliases.expand(sourceKeys)
-        // Заменили обложку играющего или стоящего в очереди трека — «Сейчас играет» и экран блокировки обновляются сразу.
-        player.refresh(tracks: all)
-        player.refreshPlaybackRate()          // план 26: перевели играющий в подкасты или обратно — скорость сразу
-        if music != tracks {
-            tracks = music
-            lyrics.libraryChanged(music)
-            self.artists = artists
-            radioLibraryCache = nil
-            transitions.warm(music)           // план 12: признаки для порядка перемешанного и радио
-        }
-        if podcasts != self.podcasts { self.podcasts = podcasts }
-    }
-
-    private func observeLibrary() {
-        let store = self.store
-        Task { [weak self] in
-            await RetryingObservation.run({ store.observeTracks() },
-                                          onValue: { tracks in
-                                              guard let self else { return }
-                                              self.librarySnapshotGeneration += 1
-                                              let generation = self.librarySnapshotGeneration
-                                              Task { [weak self] in
-                                                  let prepared = await Task.detached(priority: .userInitiated) {
-                                                      let split = PodcastShelf.split(tracks)
-                                                      let artists = LibrarySearch.artists(in: split.music)
-                                                      var keys = Set<String>()
-                                                      keys.reserveCapacity(tracks.count)
-                                                      var bySourceKey: [String: LibraryTrack] = [:]
-                                                      bySourceKey.reserveCapacity(tracks.count)
-                                                      for track in tracks {
-                                                          keys.insert(track.sourceKey)
-                                                          if bySourceKey[track.sourceKey] == nil {
-                                                              bySourceKey[track.sourceKey] = track
-                                                          }
-                                                      }
-                                                      var musicIndex: [String: Int] = [:]
-                                                      musicIndex.reserveCapacity(split.music.count)
-                                                      for (idx, track) in split.music.enumerated() {
-                                                          if musicIndex[track.id] == nil { musicIndex[track.id] = idx }
-                                                      }
-                                                      return (split.music, split.podcasts, artists, keys, bySourceKey,
-                                                              musicIndex)
-                                                  }.value
-                                                  guard let self, generation == self.librarySnapshotGeneration else { return }
-                                                  self.applyLibrarySnapshot(all: tracks, music: prepared.0,
-                                                                            podcasts: prepared.1, artists: prepared.2,
-                                                                            sourceKeys: prepared.3,
-                                                                            bySourceKey: prepared.4,
-                                                                            musicIndex: prepared.5)
-                                                  self.debugAutoplayIfAsked()
-                                              }
-                                          },
-                                          onError: { error in
-                                              self?.tracksError = error.map {
-                                                  ErrorText.describe($0, failed: "Библиотека не читается")
-                                              }
-                                          })
-        }
-        Task { [weak self] in
-            await RetryingObservation.run({ store.observeAlbums() },
-                                          onValue: { albums in self?.albums = albums },
-                                          onError: { error in
-                                              self?.albumsError = error.map {
-                                                  ErrorText.describe($0, failed: "Альбомы библиотеки не читаются")
-                                              }
-                                          })
-        }
-    }
-
     #if DEBUG
     @ObservationIgnored private var debugAutoplayDone = false
     #endif
 
     /// Только Debug: аргумент запуска `-autoplayFirst` играет «Моё» с первого трека, как только библиотека загрузилась.
     /// Нужен, чтобы проверять мини-плеер в симуляторе без нажатий: `xcrun simctl launch <udid> <bundle> -autoplayFirst`.
-    private func debugAutoplayIfAsked() {
+    func debugAutoplayIfAsked() {
         #if DEBUG
         guard !debugAutoplayDone, !tracks.isEmpty,
               ProcessInfo.processInfo.arguments.contains("-autoplayFirst") else { return }
