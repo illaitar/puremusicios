@@ -27,6 +27,7 @@ extension SourcePreferences {
 
 /// «Источники»: приоритет, переключатели площадок, «Видео YouTube» и ключ Jamendo.
 struct SourcesSection: View {
+    let openZaycevAccount: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(SettingsStore.self) private var settings
     @State private var keyDraft = ""
@@ -59,6 +60,7 @@ struct SourcesSection: View {
                 }
             }
             .disabled(!preferences.isEnabled(.youtube))
+            Button("Аккаунт Zaycev.net", action: openZaycevAccount)
             TextField("client_id Jamendo", text: $keyDraft)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
