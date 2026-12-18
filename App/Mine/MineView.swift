@@ -1,8 +1,8 @@
-import SwiftUI
 import Core
 import Library
 import Presentation
 import Sourcing
+import SwiftUI
 
 /// «Моё» (план 16, решение 11; по образцу «Коллекции» Яндекс Музыки — решение пользователя 2026-12-08): заголовок по
 /// центру, слева «＋» (импорт файлов), справа лупа — поиск по библиотеке (план 03) отдельным экраном. Корень —
@@ -12,8 +12,8 @@ struct MineView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        @Bindable var app = app
-        NavigationStack(path: $app.minePath) {
+        @Bindable var navigation = app.navigation
+        NavigationStack(path: $navigation.minePath) {
             MineRoot()
                 .navigationTitle("Моё")
                 .navigationBarTitleDisplayMode(.inline)
@@ -35,7 +35,7 @@ struct MineView: View {
         }
         .trackMenu()
         #if DEBUG
-        .modifier(DemoEditHost())
+            .modifier(DemoEditHost())
         #endif
     }
 }
@@ -48,14 +48,18 @@ private struct MineRoot: View {
     var body: some View {
         let shelf = app.lists.shelf
         // Пусто — нет ни треков, ни подкастов, ни загрузок, ни лайкнутых (и ожидающих), ни плейлистов.
-        let empty = app.tracks.isEmpty && app.podcasts.isEmpty && app.board.active.isEmpty && shelf.liked.isEmpty
+        let empty =
+            app.tracks.isEmpty && app.podcasts.isEmpty && app.board.active.isEmpty
+            && shelf.liked.isEmpty
             && shelf.playlists.isEmpty
         let stats = app.stats
         let year = stats.currentPeriod(.year)
         if empty {
-            ContentUnavailableView("Пока пусто", systemImage: "music.note",
-                                   description: Text(app.libraryError ?? app.deleteError
-                                                     ?? "Найди песню во вкладке «Поиск» и нажми ⤓"))
+            ContentUnavailableView(
+                "Пока пусто", systemImage: "music.note",
+                description: Text(
+                    app.libraryError ?? app.deleteError
+                        ?? "Найди песню во вкладке «Поиск» и нажми ⤓"))
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -86,13 +90,15 @@ private struct MineRoot: View {
                 }
                 .background(Color.black)
                 #if DEBUG
-                .task { await DemoLibrary.scrollMine(proxy) }
+                    .task { await DemoLibrary.scrollMine(proxy) }
                 #endif
             }
             .task { await stats.refresh() }
             .task(id: stats.revision) {
                 await stats.report(for: year)
-                if let previous = year.previous(calendar: stats.calendar) { await stats.report(for: previous) }
+                if let previous = year.previous(calendar: stats.calendar) {
+                    await stats.report(for: previous)
+                }
             }
         }
     }
@@ -124,7 +130,8 @@ struct RecentlyAddedScreen: View {
 private struct RecentGrid: View {
     let items: [RecentItem]
     @Environment(AppModel.self) private var app
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
+    private let columns = Array(
+        repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3)
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 16) {
@@ -240,8 +247,10 @@ private struct MineTracks: View {
         let isSearching = FuzzySearch.Index.isQuery(search)
         let narrowed = isSearching || !filters.isEmpty
         // Пока база не ответила: без сужения — тот же список из памяти (порядок по умолчанию совпадает).
-        let baseRows = sorted ?? (!filters.isEmpty || choice != SortScreen<TrackSortKey>.tracks.defaultChoice
-                                  ? [] : app.tracks.map { SortedTrack(track: $0) })
+        let baseRows =
+            sorted
+            ?? (!filters.isEmpty || choice != SortScreen<TrackSortKey>.tracks.defaultChoice
+                ? [] : app.tracks.map { SortedTrack(track: $0) })
         let rows = isSearching ? fuzzy.narrow(baseRows) : baseRows
         let note = coverage.flatMap { SortText.analysisNote($0, key: choice.key) }
         let downloads = narrowed ? [] : app.board.active
@@ -262,8 +271,11 @@ private struct MineTracks: View {
                     .trackListItem()
             }
             if !app.tracks.isEmpty {
-                FilterChips(all: TrackFilter.allCases, selected: filters, title: \.title) { filter in
-                    sorting.set(filters: filters.symmetricDifference([filter]), for: SortScreen<TrackSortKey>.tracks.id)
+                FilterChips(all: TrackFilter.allCases, selected: filters, title: \.title) {
+                    filter in
+                    sorting.set(
+                        filters: filters.symmetricDifference([filter]),
+                        for: SortScreen<TrackSortKey>.tracks.id)
                 }
             }
             if !downloads.isEmpty {
@@ -290,8 +302,11 @@ private struct MineTracks: View {
                 }
                 ForEach(rows) { row in
                     // Подпись — только у ответа на этот ключ: у прошлого ответа нужных полей нет.
-                    TrackRow(track: row.track,
-                             detail: sortedFor?.sort.key == choice.key ? SortText.detail(row, key: choice.key) : nil) {
+                    TrackRow(
+                        track: row.track,
+                        detail: sortedFor?.sort.key == choice.key
+                            ? SortText.detail(row, key: choice.key) : nil
+                    ) {
                         if let index = rows.firstIndex(where: { $0.id == row.id }) {
                             app.play(rows.map(\.track), startAt: index)
                         }
@@ -321,9 +336,11 @@ private struct MineTracks: View {
         }
         .overlay {
             if empty {
-                ContentUnavailableView("Пока пусто", systemImage: "music.note",
-                                       description: Text(app.libraryError ?? app.deleteError
-                                                         ?? "Найди песню во вкладке «Поиск» и нажми ⤓"))
+                ContentUnavailableView(
+                    "Пока пусто", systemImage: "music.note",
+                    description: Text(
+                        app.libraryError ?? app.deleteError
+                            ?? "Найди песню во вкладке «Поиск» и нажми ⤓"))
             } else if isSearching, fuzzy.foundOrder != nil, rows.isEmpty {
                 ContentUnavailableView.search(text: search)
             } else if !isSearching, sortedFor == dbQuery, rows.isEmpty, !filters.isEmpty {
@@ -333,7 +350,8 @@ private struct MineTracks: View {
                     Text("Под выбранные фильтры не подходит ни один трек")
                 } actions: {
                     Button("Сбросить фильтры") {
-                        sorting.set(filters: Set<TrackFilter>(), for: SortScreen<TrackSortKey>.tracks.id)
+                        sorting.set(
+                            filters: Set<TrackFilter>(), for: SortScreen<TrackSortKey>.tracks.id)
                     }
                 }
             }
@@ -347,23 +365,25 @@ private struct MineTracks: View {
         .task(id: dbQuery) {
             fuzzy.index(baseRows)
             let store = app.store
-            await RetryingObservation.run({ store.observeSortedTracks(dbQuery) },
-                                          onValue: { value in
-                                              sorted = value
-                                              sortedFor = dbQuery
-                                              fuzzy.index(value)
-                                          },
-                                          onError: { error in
-                                              sortError = error.map {
-                                                  ErrorText.describe($0, failed: "Треки не сортируются")
-                                              }
-                                          })
+            await RetryingObservation.run(
+                { store.observeSortedTracks(dbQuery) },
+                onValue: { value in
+                    sorted = value
+                    sortedFor = dbQuery
+                    fuzzy.index(value)
+                },
+                onError: { error in
+                    sortError = error.map {
+                        ErrorText.describe($0, failed: "Треки не сортируются")
+                    }
+                })
         }
         .task(id: choice.key.needsAnalysis) {
             guard choice.key.needsAnalysis else { return }
             let store = app.store
-            await RetryingObservation.run({ store.observeAnalysisCoverage() },
-                                          onValue: { coverage = $0 }, onError: { _ in })
+            await RetryingObservation.run(
+                { store.observeAnalysisCoverage() },
+                onValue: { coverage = $0 }, onError: { _ in })
         }
     }
 }
@@ -380,14 +400,20 @@ struct TrackRow: View {
 
     var body: some View {
         let player = app.player
-        let subtitle = number == nil
-            ? [track.artistName ?? "Неизвестный исполнитель", detail].compactMap { $0 }.joined(separator: " · ")
+        let subtitle =
+            number == nil
+            ? [track.artistName ?? "Неизвестный исполнитель", detail].compactMap { $0 }.joined(
+                separator: " · ")
             : Formatting.duration(track.durationMs / 1000)
-        TrackListRow(leading: number.map { .number($0) } ?? .artwork(track.coverSHA256.map { .library(sha256: $0) }),
-                     title: track.title,
-                     subtitle: subtitle,
-                     playback: TrackRowPlayback(current: player.current?.id == track.id, isPlaying: player.isPlaying),
-                     action: onPlay) {
+        TrackListRow(
+            leading: number.map { .number($0) }
+                ?? .artwork(track.coverSHA256.map { .library(sha256: $0) }),
+            title: track.title,
+            subtitle: subtitle,
+            playback: TrackRowPlayback(
+                current: player.current?.id == track.id, isPlaying: player.isPlaying),
+            action: onPlay
+        ) {
             EmptyView()
         } trailing: {
             TrackMenuButton(track: track)
@@ -406,8 +432,10 @@ private struct DownloadRow: View {
 
     var body: some View {
         let status = app.board.entry(for: candidate.id).status
-        TrackListRow(leading: .artwork(candidate.thumbnailURL.map { .remote($0) }), title: candidate.title,
-                     action: nil) {
+        TrackListRow(
+            leading: .artwork(candidate.thumbnailURL.map { .remote($0) }), title: candidate.title,
+            action: nil
+        ) {
             Text(caption(status))
                 .font(TrackRowStyle.subtitleFont)
                 .foregroundStyle(.secondary)
@@ -422,7 +450,8 @@ private struct DownloadRow: View {
 
     private func caption(_ status: SaveStatus?) -> String {
         let stage = if case .active(let state) = status { Formatting.stage(state) } else { "" }
-        return [candidate.artist, stage].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return [candidate.artist, stage].compactMap { $0 }.filter { !$0.isEmpty }.joined(
+            separator: " · ")
     }
 }
 
@@ -432,8 +461,10 @@ private struct MineAlbums: View {
     @Environment(AppModel.self) private var app
     @State private var sorted: [LibraryAlbum]?
     @State private var sortError: String?
-    private let columns = [GridItem(.flexible(), spacing: 16, alignment: .top),
-                           GridItem(.flexible(), spacing: 16, alignment: .top)]
+    private let columns = [
+        GridItem(.flexible(), spacing: 16, alignment: .top),
+        GridItem(.flexible(), spacing: 16, alignment: .top),
+    ]
 
     var body: some View {
         let choice = app.sorting.choice(for: .albums)
@@ -467,19 +498,21 @@ private struct MineAlbums: View {
         }
         .overlay {
             if app.albums.isEmpty {
-                ContentUnavailableView("Альбомов пока нет", systemImage: "square.stack",
-                                       description: Text("Скачай альбом или трек из альбома — он появится здесь"))
+                ContentUnavailableView(
+                    "Альбомов пока нет", systemImage: "square.stack",
+                    description: Text("Скачай альбом или трек из альбома — он появится здесь"))
             }
         }
         .task(id: choice) {
             let store = app.store
-            await RetryingObservation.run({ store.observeSortedAlbums(choice) },
-                                          onValue: { sorted = $0 },
-                                          onError: { error in
-                                              sortError = error.map {
-                                                  ErrorText.describe($0, failed: "Альбомы не сортируются")
-                                              }
-                                          })
+            await RetryingObservation.run(
+                { store.observeSortedAlbums(choice) },
+                onValue: { sorted = $0 },
+                onError: { error in
+                    sortError = error.map {
+                        ErrorText.describe($0, failed: "Альбомы не сортируются")
+                    }
+                })
         }
     }
 }
@@ -511,18 +544,18 @@ private struct AlbumTile: View {
 private struct LabEntry: ViewModifier {
     func body(content: Content) -> some View {
         #if DEBUG
-        content.toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    LabView()
-                } label: {
-                    Image(systemName: "flask")
+            content.toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        LabView()
+                    } label: {
+                        Image(systemName: "flask")
+                    }
+                    .accessibilityLabel("Лаборатория")
                 }
-                .accessibilityLabel("Лаборатория")
             }
-        }
         #else
-        content
+            content
         #endif
     }
 }

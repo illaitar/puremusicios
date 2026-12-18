@@ -156,7 +156,9 @@ func makeQueue(raw: Data, stream: ResolvedStream? = nil, error: SourceError? = n
                resolveTimeout: Double = DownloadQueue.resolveTimeoutSeconds,
                maxConcurrent: Int = DownloadQueue.defaultMaxConcurrent,
                fetcher: StreamFetcher? = nil,
-               afterPack: @escaping @Sendable () async -> Void = {}) throws -> (DownloadQueue, LibraryStore) {
+               afterPack: @escaping @Sendable () async -> Void = {},
+               thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { .nominal })
+    throws -> (DownloadQueue, LibraryStore) {
     let root = FileManager.default.temporaryDirectory.appending(path: "queue-\(UUID().uuidString)", directoryHint: .isDirectory)
     let store = try LibraryStore(paths: StoragePaths(root: root))
     let queue = DownloadQueue(source: source ?? FakeSource(stream: stream ?? .test(length: Int64(raw.count)), error: error),
@@ -166,7 +168,7 @@ func makeQueue(raw: Data, stream: ResolvedStream? = nil, error: SourceError? = n
                               step: .default,
                               resolveTimeout: resolveTimeout,
                               maxConcurrent: maxConcurrent,
-                              afterPack: afterPack)
+                              afterPack: afterPack, thermalState: thermalState)
     return (queue, store)
 }
 

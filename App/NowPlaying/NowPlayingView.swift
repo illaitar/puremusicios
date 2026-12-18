@@ -72,7 +72,7 @@ struct NowPlayingView: View {
         .trackMenu()
         // Удалили единственный трек — играть нечего, показывать тоже.
         .onChange(of: info == nil) { _, isEmpty in
-            if isEmpty { app.showsNowPlaying = false }
+            if isEmpty { app.navigation.showsNowPlaying = false }
         }
         // Ошибку удаления видели здесь — со шторкой она уходит, а не висит до следующего удаления.
         .onDisappear { app.clearDeleteError() }
@@ -189,11 +189,13 @@ struct NowPlayingTitle: View {
                     .font(.body)
             }
             Spacer(minLength: 0)
-            if layout.shows(.saveStream), let candidate = app.playingStreamCandidate {
-                SaveControl(candidate: candidate)
-            }
-            if layout.shows(.like), let target = likeTarget {
-                LikeButton(target: target)
+            HStack(alignment: .center, spacing: 4) {
+                if layout.shows(.saveStream), let candidate = app.playingStreamCandidate {
+                    SaveControl(candidate: candidate)
+                }
+                if layout.shows(.like), let target = likeTarget {
+                    LikeButton(target: target)
+                }
             }
         }
     }
@@ -211,28 +213,47 @@ struct NowPlayingTitle: View {
 struct NowPlayingMessages: View {
     let info: NowPlayingInfo?
     @Environment(AppModel.self) private var app
+    @State private var dismissedErrors: Set<String> = []
 
     var body: some View {
-        let errors = [app.player.failureCaption, app.radio.failure, app.deleteError].compactMap { $0 }
+        let errors = [app.player.failure?.caption(for: info?.id), app.radio.failure, app.deleteError]
+            .compactMap { $0 }
+        let visibleErrors = errors.filter { !dismissedErrors.contains($0) }
         let stream = app.playingStreamCandidate
         let saveSpeaks = stream.map { SaveCaption.speaks(app.board.entry(for: $0.id).status) } ?? false
         // План 19: поток ждёт байт — мягкая пауза, играть продолжит сам (крутилка — на большой кнопке).
         let buffering = app.player.isBuffering
-        if !errors.isEmpty || saveSpeaks || buffering {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            if !visibleErrors.isEmpty || saveSpeaks || buffering {
                 if buffering {
                     Text("Буферизация…").foregroundStyle(.white.opacity(0.7))
                 }
-                ForEach(errors, id: \.self) { text in
-                    Text(text).foregroundStyle(Color(red: 1, green: 0.62, blue: 0.56))
+                ForEach(visibleErrors, id: \.self) { text in
+                    HStack(spacing: 4) {
+                        Text(text)
+                            .foregroundStyle(Color(red: 1, green: 0.62, blue: 0.56))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            dismissedErrors.insert(text)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Закрыть уведомление")
+                    }
                 }
                 if let stream, saveSpeaks {
                     SaveCaption(candidate: stream)
                 }
             }
-            .font(.caption)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, visibleErrors.isEmpty && !saveSpeaks && !buffering ? 0 : 8)
+        .onChange(of: errors) { _, current in
+            dismissedErrors.formIntersection(current)
         }
     }
 }

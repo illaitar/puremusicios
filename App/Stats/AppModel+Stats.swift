@@ -1,5 +1,5 @@
-import Foundation
 import Core
+import Foundation
 import Library
 import Player
 import Presentation
@@ -16,7 +16,7 @@ extension AppModel {
         let journal = self.journal
         stats.record = { journal.record($0) }
         let store = self.store
-        stats.load = { try store.statsJournal() }       // «Итоги» читают журнал вне главного потока
+        stats.load = { try store.statsJournal() }  // «Итоги» читают журнал вне главного потока
         // Места очереди и поток прослушки — в книгу при первом появлении, с экраном в этот момент.
         let player = self.player
         Task { [weak self] in
@@ -32,7 +32,7 @@ extension AppModel {
             for await id in Observations({ listening.pending?.id }) {
                 guard let self else { return }
                 guard let id else { continue }
-                stats.contexts.note([id], context: self.screenPlayContext, overwrite: true)   // новое «слушать»
+                stats.contexts.note([id], context: self.screenPlayContext, overwrite: true)  // новое «слушать»
             }
         }
         // Поиск: начатый ввод; текст не пишется.
@@ -61,8 +61,10 @@ extension AppModel {
             var stale = false
         }
         let gate = HomeStatsGate()
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil,
-                                               queue: .main) { _ in
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil,
+            queue: .main
+        ) { _ in
             MainActor.assumeIsolated {
                 guard gate.stale else { return }
                 gate.stale = false
@@ -71,7 +73,8 @@ extension AppModel {
         }
         Task { [weak self] in
             var seen: String??
-            for await last in Observations({ [weak self] in self?.recentPlays.first?.lastPlayedAt }) {
+            for await last in Observations({ [weak self] in self?.recentPlays.first?.lastPlayedAt })
+            {
                 guard last != seen else { continue }
                 seen = last
                 if UIApplication.shared.applicationState == .active {
@@ -86,29 +89,34 @@ extension AppModel {
 
     /// Контекст прослушивания в начале: метки радио (волна или станция), трек-миксап, иначе — что записала книга.
     func statsContext(entry: QueueEntry?, instance: String) -> PlayContext? {
-        PlayContextRules.playContext(noted: stats.contexts.context(for: instance), radio: isRadio(entry),
-                                     wave: isWaveOn, mashup: entry?.track?.provider == .mashup)
+        PlayContextRules.playContext(
+            noted: stats.contexts.context(for: instance), radio: isRadio(entry),
+            wave: isWaveOn, mashup: entry?.track?.provider == .mashup)
     }
 
     /// Выход звука сейчас: тип порта и привязка эквалайзера «это машина».
     var listeningRoute: ListeningRoute {
-        PlayContextRules.route(portType: eq.output.portType, isCar: eq.output.kind == .car || eq.binding?.kind == .car)
+        PlayContextRules.route(
+            portType: eq.output.portType, isCar: eq.output.kind == .car || eq.binding?.kind == .car)
     }
 
     /// Экран сейчас глазами статистики: вкладка, страница сверху её стека, «Сейчас играет», перемешивание.
     private var screenPlayContext: PlayContext? {
         let tab: PlayContextRules.Tab
         let top: Route?
-        switch self.tab {
+        switch navigation.tab {
         case .home: (tab, top) = (.home, nil)
-        case .search: (tab, top) = (.search, searchPath.last)
-        case .mine: (tab, top) = (.mine, minePath.last)
+        case .search: (tab, top) = (.search, navigation.searchPath.last)
+        case .mine: (tab, top) = (.mine, navigation.minePath.last)
         case .settings: (tab, top) = (.other, nil)
         }
         let queue = player.queue.map { $0.track?.id ?? "stream:\($0.slot)" }
-        let shuffled = player.isShuffled || PlayContextRules.isShuffledLibrary(queue: queue, library: tracks.map(\.id))
-        return PlayContextRules.screenContext(tab: tab, page: top.flatMap(Self.statsPage), nowPlaying: showsNowPlaying,
-                                              shuffled: shuffled)
+        let shuffled =
+            player.isShuffled
+            || PlayContextRules.isShuffledLibrary(queue: queue, library: tracks.map(\.id))
+        return PlayContextRules.screenContext(
+            tab: tab, page: top.flatMap(Self.statsPage), nowPlaying: navigation.showsNowPlaying,
+            shuffled: shuffled)
     }
 
     private static func statsPage(_ route: Route) -> PlayContextRules.Page? {

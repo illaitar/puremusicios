@@ -33,6 +33,9 @@ public enum TrackMatcher {
     /// Остальные источники — `isSameTrack(_:_:)` для кандидатов.
     public static func isSameTrack(_ display: Candidate, _ offer: SourceOffer) -> Bool {
         let other = offer.candidate
+        if display.provider == .zaycev || other.provider == .zaycev {
+            guard versionMarks(display) == versionMarks(other) else { return false }
+        }
         guard display.provider == .soundcloud || other.provider == .soundcloud else { return isSameTrack(display, other) }
         guard AlbumMatching.normalized(display.title) == AlbumMatching.normalized(other.title),
               AlbumMatching.artistsMatch(display.artist, other.artist)

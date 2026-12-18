@@ -60,9 +60,23 @@ Design specifications and HTML mockups live in [`docs/superpowers/specs/`](docs/
 ## Building & Running
 
 ### Requirements
-- macOS with Xcode 26+ (Swift 6.x)
+- macOS with Xcode 27 or later (Swift 6.4 compiler)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - Free Apple ID (or Apple Developer account) for signing
+
+The recommended compiler patch is Swift 6.4.4, included in Xcode 27.3 and pinned by `.swift-version` for Swiftly. Xcode uses Swift 6 language mode.
+
+### Swift quality checks
+
+Install SwiftLint with `brew install swiftlint` (verified with **0.65.1**).
+Run `scripts/check-swift-quality.sh` to lint the entire `App` target. Pass
+new or edited Swift files as arguments to also check their formatting with
+`swift-format` 6.4.4. Set `SWIFT_FORMAT` if using a standalone toolchain.
+
+Format edited files with `xcrun swift-format format --in-place <files>`.
+Keep pure file moves byte-identical. The SwiftLint baseline records existing
+violations. Remove resolved entries and move entries for files renamed without
+edits. New warnings are reported and new errors fail the check.
 
 ### Setup
 1. Clone the repository and fetch the CoreML HTDemucs model (~200 MB, hosted in GitHub Releases to keep git clone small):

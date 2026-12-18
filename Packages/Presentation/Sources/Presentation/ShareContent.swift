@@ -26,7 +26,7 @@ public enum ShareLinks {
                 : "Это миксап, собранный в Н.Музыке, — публичной ссылки у него нет."
         case .bandcamp:
             return "У этого трека с Bandcamp не сохранилась ссылка на страницу."
-        case .youtube, .archive, .jamendo, .yandex, .soundcloud:
+        case .youtube, .archive, .jamendo, .yandex, .soundcloud, .zaycev:
             return "У этого трека не сохранилась ссылка на источник."
         }
     }

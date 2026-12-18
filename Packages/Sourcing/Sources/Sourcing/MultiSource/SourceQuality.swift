@@ -68,6 +68,7 @@ extension Provider {
         case .mashup: 5
         case .yandex: 6
         case .soundcloud: 7
+        case .zaycev: 8
         }
     }
 }
@@ -82,8 +83,8 @@ extension Provider {
 /// Для прежних источников порядок тот же (Opus ≈ 137 YouTube и так выше любого их MP3), SoundCloud (AAC 160) встаёт
 /// выше MP3 Archive — решение пользователя.
 public enum SourceRanking {
-    public static func forSaving(_ offers: [SourceOffer]) -> [SourceOffer] {
-        sorted(offers, by: \.saveQuality) { offer, quality in
+    public static func forSaving(_ offers: [SourceOffer], priority: [Provider]? = nil) -> [SourceOffer] {
+        sorted(offers, by: \.saveQuality, priority: priority) { offer, quality in
             if quality?.lossless == true { return 4 }
             switch offer.provider {
             case .yandex: return 3
@@ -94,16 +95,19 @@ public enum SourceRanking {
         }
     }
 
-    public static func forStreaming(_ offers: [SourceOffer]) -> [SourceOffer] {
-        sorted(offers, by: \.streamQuality) { offer, _ in offer.provider == .yandex ? 0 : 1 }
+    public static func forStreaming(_ offers: [SourceOffer], priority: [Provider]? = nil) -> [SourceOffer] {
+        sorted(offers, by: \.streamQuality, priority: priority) { offer, _ in offer.provider == .yandex ? 0 : 1 }
     }
 
-    static func sorted(_ offers: [SourceOffer], by quality: (SourceOffer) -> SourceQuality?,
+    static func sorted(_ offers: [SourceOffer], by quality: (SourceOffer) -> SourceQuality?, priority: [Provider]?,
                        band: (SourceOffer, SourceQuality?) -> Int) -> [SourceOffer] {
         let keys = offers.enumerated().map { index, offer in
             let q = quality(offer)
+            let rank = priority.map { order in
+                order.count - (order.firstIndex(of: offer.provider) ?? order.count)
+            } ?? band(offer, q)
             // Без качества — в самый конец, какой бы ни была полоса.
-            return (q == nil ? -1 : band(offer, q), q?.tier ?? -1, -offer.provider.tieBreakRank, -index)
+            return (q == nil ? -1 : rank, q?.tier ?? -1, -offer.provider.tieBreakRank, -index)
         }
         return offers.indices.sorted { keys[$0] > keys[$1] }.map { offers[$0] }
     }

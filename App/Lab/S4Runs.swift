@@ -91,7 +91,7 @@ enum S4Runs {
         let started = ContinuousClock.now
         let device = await deviceLabel()
         let network = await networkLabel()
-        log("S4: YouTubeKit 0.4.11 · \(device) · сеть: \(network)")
+        log("S4: YouTubeKit 0.4.12 · \(device) · сеть: \(network)")
         let google = await reach("https://www.google.com/generate_204")
         log("  связь: \(google.line)")
         guard google.ok else {

@@ -15,6 +15,12 @@ public final class TransitionLibrary: Sendable {
     public static let analysisCapacity = 8
     public static let streamCapacity = 24
 
+    private struct StreamJob {
+        let videoID: String
+        let url: URL
+        let stop = CancelFlag()
+    }
+
     private struct State {
         var traits: [String: TransitionTraits] = [:]
         /// Треки, чьи признаки уже прочитаны из базы.
@@ -29,8 +35,9 @@ public final class TransitionLibrary: Sendable {
         var streams: [(videoID: String, analysis: TrackAnalysis)] = []
         var loading: Set<String> = []
         var failed: Set<String> = []
-        /// Потоки на анализ: первый — тот, что считается сейчас.
-        var streamQueue: [(videoID: String, url: URL)] = []
+        var streamQueue: [StreamJob] = []
+        var activeStream: StreamJob?
+        var wantedVideos: Set<String>?
         var streamWorker = false
     }
 
@@ -131,15 +138,26 @@ public final class TransitionLibrary: Sendable {
     /// ждёт или не вышел — ничего.
     public func prepareStream(videoID: String, fileURL: URL) {
         let start = state.withLock { s -> Bool in
-            guard !s.streams.contains(where: { $0.videoID == videoID }), !s.failed.contains("stream:\(videoID)"),
+            guard s.wantedVideos?.contains(videoID) != false,
+                  !s.streams.contains(where: { $0.videoID == videoID }), !s.failed.contains("stream:\(videoID)"),
                   !s.streamQueue.contains(where: { $0.videoID == videoID }) else { return false }
-            s.streamQueue.append((videoID, fileURL))
+            if let active = s.activeStream, active.videoID == videoID, !active.stop.isSet { return false }
+            s.streamQueue.append(StreamJob(videoID: videoID, url: fileURL))
             guard !s.streamWorker else { return false }
             s.streamWorker = true
             return true
         }
         guard start else { return }
         Task.detached(priority: .utility) { [self] in await drainStreams() }
+    }
+
+    /// Очередь или пауза изменились: оставить только анализы, нужные для ближайших переходов.
+    public func retainStreamAnalyses(for videoIDs: Set<String>) {
+        state.withLock { s in
+            s.wantedVideos = videoIDs
+            s.streamQueue.removeAll { !videoIDs.contains($0.videoID) }
+            if let active = s.activeStream, !videoIDs.contains(active.videoID) { active.stop.set() }
+        }
     }
 
     // MARK: - Внутри
@@ -171,33 +189,41 @@ public final class TransitionLibrary: Sendable {
     }
 
     private func drainStreams() async {
-        while let next = state.withLock({ s -> (videoID: String, url: URL)? in
-            guard let first = s.streamQueue.first else {
+        while let next = state.withLock({ s -> StreamJob? in
+            guard !s.streamQueue.isEmpty else {
                 s.streamWorker = false
                 return nil
             }
+            let first = s.streamQueue.removeFirst()
+            s.activeStream = first
             return first
         }) {
             let scratch = scratchDirectory
             var analysis: TrackAnalysis?
             do {
                 analysis = try await AnalysisService.offload(qos: .utility) { isCancelled in
-                    try StreamAnalyzer.analyze(webm: next.url, scratchDirectory: scratch, isCancelled: isCancelled)
+                    try StreamAnalyzer.analyze(webm: next.url, scratchDirectory: scratch,
+                                               isCancelled: { next.stop.isSet || isCancelled() })
                 }
             } catch {
-                DebugLog.append("transitions: анализ потока \(next.videoID) не получен: \(error)",
-                                paths: service.store.paths)
+                if !next.stop.isSet {
+                    DebugLog.append("transitions: анализ потока \(next.videoID) не получен: \(error)",
+                                    paths: service.store.paths)
+                }
             }
-            state.withLock { s in
-                s.streamQueue.removeFirst()
+            let updated = state.withLock { s in
+                s.activeStream = nil
+                guard !next.stop.isSet else { return false }
                 if let analysis {
                     s.streams.append((next.videoID, analysis))
                     if s.streams.count > Self.streamCapacity { s.streams.removeFirst() }
+                    return true
                 } else {
                     s.failed.insert("stream:\(next.videoID)")
+                    return false
                 }
             }
-            if analysis != nil { changed() }
+            if updated { changed() }
         }
     }
 }

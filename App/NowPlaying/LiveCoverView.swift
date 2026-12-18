@@ -86,9 +86,9 @@ struct LiveCoverEffect: ViewModifier {
             engine.listen(on)
             if !on { idle = false }
         }
-        .task(id: TimelineRequest(trackID: trackID, isOn: config.isOn)) {
+        .task(id: TimelineRequest(trackID: trackID, isActive: active)) {
             engine.setTimeline(nil)
-            guard config.isOn, let trackID else { return }
+            guard active, let trackID else { return }
             let timeline = await app.liveTimeline(trackID: trackID)
             if !Task.isCancelled { engine.setTimeline(timeline) }
         }
@@ -97,6 +97,7 @@ struct LiveCoverEffect: ViewModifier {
             guard active else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
                 let quiet = engine.signal == .none
                 if idle != quiet { idle = quiet }
             }
@@ -108,7 +109,7 @@ struct LiveCoverEffect: ViewModifier {
 
     private struct TimelineRequest: Equatable {
         let trackID: String?
-        let isOn: Bool
+        let isActive: Bool
     }
 
     /// Пятна «Ауры»: оттенки цвета обложки (сцена «Сейчас играет») или выбранного цвета палитры.

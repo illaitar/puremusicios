@@ -91,4 +91,20 @@ struct TransitionLibraryTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(changes.value == 1)
     }
+
+    @Test func resumingCanRequestStreamAnalysisAgain() async throws {
+        let store = try AnalysisServiceTests().makeStore()
+        let changes = Changes()
+        let library = make(store, changes)
+        library.retainStreamAnalyses(for: ["needed"])
+        library.prepareStream(videoID: "needed", fileURL: Self.webm)
+        library.retainStreamAnalyses(for: [])
+        library.prepareStream(videoID: "unwanted", fileURL: Self.webm)
+        library.retainStreamAnalyses(for: ["needed"])
+        library.prepareStream(videoID: "needed", fileURL: Self.webm)
+
+        #expect(await eventually { library.streamAnalysis(videoID: "needed") != nil && changes.value == 1 })
+        #expect(library.streamAnalysis(videoID: "unwanted") == nil)
+        #expect(changes.value == 1)
+    }
 }

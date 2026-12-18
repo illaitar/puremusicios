@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 /// Миксапы (спека миксапов §3.1): раскладка проекта по тактам, подготовка клипов (стемы → растяжение

@@ -100,17 +100,24 @@ public struct MultiSourceSearch: MusicSource, StreamPrefetcher, LinkClaimingSour
     /// Пре-резолв (SearchModel, первые строки): только строки YouTube и только при включённом YouTube.
     /// Строка другого источника лежит в книге под своим ключом — её не трогаем; подсказок в книге нет, они YouTube.
     public func prefetchStream(providerID: String) async {
-        guard let prefetcher, preferences.current.isActive(.youtube) else { return }
-        let foreign = Provider.allCases.contains { $0 != .youtube && book.offers(for: "\($0.rawValue):\(providerID)") != nil }
-        guard !foreign else { return }
+        guard let prefetcher, shouldPrefetchYouTube(providerID: providerID) else { return }
         await prefetcher.prefetchStream(providerID: providerID)
     }
 
     /// План 19: то же правило, что у ссылок: только строки YouTube и только при включённом YouTube.
     public func prefetchHead(providerID: String) async {
-        guard let prefetcher, preferences.current.isActive(.youtube) else { return }
-        let foreign = Provider.allCases.contains { $0 != .youtube && book.offers(for: "\($0.rawValue):\(providerID)") != nil }
-        guard !foreign else { return }
+        guard let prefetcher, shouldPrefetchYouTube(providerID: providerID) else { return }
         await prefetcher.prefetchHead(providerID: providerID)
+    }
+
+    public func shouldPrefetchYouTube(providerID: String) -> Bool {
+        let prefs = preferences.current
+        guard prefs.isActive(.youtube) else { return false }
+        let foreign = Provider.allCases.contains { $0 != .youtube && book.offers(for: "\($0.rawValue):\(providerID)") != nil }
+        guard !foreign else { return false }
+        guard let order = prefs.priorityOrder,
+              let offers = book.offers(for: "youtube:\(providerID)") else { return true }
+        let playable = offers.filter { prefs.isActive($0.provider) && $0.streamQuality != nil }
+        return SourceRanking.forStreaming(playable, priority: order).first?.provider == .youtube
     }
 }

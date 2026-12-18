@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 /// «Живая обложка» (план 11): сигнал → поза обложки. Сетка долей и энергия из `TrackAnalysis`, бас (огибающая 30–150 Гц

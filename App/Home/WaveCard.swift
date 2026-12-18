@@ -90,7 +90,7 @@ struct WaveCard: View {
 
     /// Фон рисуется, только пока карточку видно: Главная, в прокрутке, без «Сейчас играет» и листов поверх.
     private var isVisible: Bool {
-        shown && inScroll && scenePhase == .active && app.tab == .home && !app.showsNowPlaying && !tuning
+        shown && inScroll && scenePhase == .active && app.navigation.tab == .home && !app.navigation.showsNowPlaying && !tuning
             && !app.eq.showsScreen
     }
 

@@ -78,6 +78,32 @@ struct LoudnessTests {
         #expect(abs(m.peakDBFS - -6.0) <= 0.01)
     }
 
+    @Test(arguments: [1, 2])
+    func unevenBuffersPreserveLoudnessAndPeak(channelCount: Int) throws {
+        let frameCount = 53_071
+        var leftPhase = 0.0
+        var rightPhase = 0.0
+        let left = DiagnosticSignals.sine(frequency: 173, amplitudeDBFS: -16, frames: frameCount, phase: &leftPhase)
+        let right = DiagnosticSignals.sine(frequency: 1_371, amplitudeDBFS: -8, frames: frameCount, phase: &rightPhase)
+        let channels = channelCount == 1 ? [left] : [left, right]
+        let whole = LoudnessMeter()
+        whole.feed(DiagnosticSignals.buffer(channels))
+
+        let split = LoudnessMeter()
+        var offset = 0
+        for size in [4_799, 2, 19_347, 11_104, 17_819] {
+            let range = offset..<(offset + size)
+            split.feed(DiagnosticSignals.buffer(channels.map { Array($0[range]) }))
+            offset += size
+        }
+
+        let wholeLUFS = try #require(whole.integratedLUFS)
+        let splitLUFS = try #require(split.integratedLUFS)
+        #expect(abs(splitLUFS - wholeLUFS) < 1e-9)
+        #expect(split.peakDBFS == whole.peakDBFS)
+        #expect(abs(split.peakDBFS - (channelCount == 1 ? -16 : -8)) < 0.001)
+    }
+
     @Test func gainOnlyAttenuates() {
         // §5 Example A: I = −8,9 → −5,1 дБ → громкость 0,556.
         #expect(abs(LoudnessMeter.gainDB(integratedLUFS: -8.9) - -5.1) < 1e-9)
