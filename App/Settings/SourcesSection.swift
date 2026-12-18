@@ -7,6 +7,7 @@ import Sourcing
 extension SettingsKey where Value == [String] {
     /// Выключенные источники (`Provider.rawValue`) и «Видео YouTube» (`youtubeVideos`); по умолчанию включено всё.
     static var disabledSources: Self { .init("sources.disabled", default: []) }
+    static var sourcePriorityOrder: Self { .init("sources.priorityOrder", default: []) }
 }
 
 extension SettingsKey where Value == String {
@@ -18,7 +19,9 @@ extension SourcePreferences {
     /// Снимок настроек «Источников»; yandex — вход и Плюс (`YandexImport.audioAccess`): это не настройка, но без них
     /// Яндекс не участвует.
     @MainActor init(_ settings: SettingsStore, yandex: YandexAccess) {
-        self.init(disabledRaw: settings[.disabledSources], jamendoClientID: settings[.jamendoClientID], yandex: yandex)
+        self.init(
+            disabledRaw: settings[.disabledSources], jamendoClientID: settings[.jamendoClientID],
+            yandex: yandex, priorityRaw: settings[.sourcePriorityOrder])
     }
 }
 

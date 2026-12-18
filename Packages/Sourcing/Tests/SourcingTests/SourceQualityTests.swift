@@ -3,6 +3,23 @@ import Core
 @testable import Sourcing
 
 struct SourceQualityTests {
+    @Test func manualPriorityWinsForBothRoutesButOnlyAmongUsableOffers() {
+        let youtube = SourceOffer.youtube(.make(.youtube, "v", "Song", "Artist"))
+        let archive = SourceOffer.flac(.make(.archive, "f", "Song", "Artist"), streamKbps: 320)
+        let soundcloud = SourceOffer(candidate: .make(.soundcloud, "s", "Song", "Artist"),
+                                    saveQuality: .soundcloudExpected, streamQuality: .soundcloudExpected)
+        let better = SourceOffer(candidate: .make(.soundcloud, "s2", "Song", "Artist"),
+                                 saveQuality: .yandexExpected, streamQuality: .yandexExpected)
+        let unavailable = SourceOffer(candidate: .make(.soundcloud, "preview", "Song", "Artist"),
+                                      saveQuality: nil, streamQuality: nil)
+        let offers = [archive, youtube, soundcloud, unavailable, better]
+        let priority: [Provider] = [.soundcloud, .youtube, .archive]
+        let expected = [better, soundcloud, youtube, archive, unavailable].map(\.candidate.id)
+        #expect(SourceRanking.forSaving(offers, priority: priority).map(\.candidate.id) == expected)
+        #expect(SourceRanking.forStreaming(offers, priority: priority).map(\.candidate.id) == expected)
+        #expect(SourceRanking.forSaving(offers).first?.provider == .archive)
+    }
+
     @Test func ladderFollowsUserPolicy() {
         let flac = SourceQuality(codec: .flac, kbps: 0, lossless: true)
         let opus160 = SourceQuality(codec: .opus, kbps: 160)
