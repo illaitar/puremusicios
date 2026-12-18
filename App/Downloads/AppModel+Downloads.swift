@@ -10,7 +10,7 @@ extension AppModel {
     /// Обновление ссылки после 403/410 — заново, мимо кэша ссылок. Фоновая передача использует быстрый путь.
     static func makeBackgroundDownloads(
         store: LibraryStore, board: SaveBoard, jobs: DownloadJobs, bytes: ByteStore,
-        source: YouTubeSource
+        source: YouTubeSource, preferences: SourcePreferencesBox
     ) -> BackgroundHandoff {
         let session = DownloadsBackground.session
         let fetcher = BackgroundFetcher(
@@ -25,6 +25,12 @@ extension AppModel {
         let handoff = BackgroundHandoff(
             store: store, board: board, jobs: jobs, fetcher: fetcher,
             live: { bytes.live(videoID: $0) },
+            allowsLookahead: {
+                let settings = preferences.current
+                guard settings.isActive(.youtube) else { return false }
+                guard let order = settings.priorityOrder else { return true }
+                return order.first(where: settings.isActive) == .youtube
+            },
             resolve: { candidate in
                 try await source.backgroundBytes(providerID: candidate.providerID)
             })

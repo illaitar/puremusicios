@@ -1,8 +1,8 @@
-import SwiftUI
 import Core
 import Presentation
 import Settings
 import Sourcing
+import SwiftUI
 
 extension SettingsKey where Value == [String] {
     /// Выключенные источники (`Provider.rawValue`) и «Видео YouTube» (`youtubeVideos`); по умолчанию включено всё.
@@ -25,8 +25,7 @@ extension SourcePreferences {
     }
 }
 
-/// «Источники»: переключатель у каждого источника (YouTube тоже), «Видео YouTube» и ключ Jamendo. Откуда брать трек, приложение
-/// решает само: лучший файл из включённых (решение пользователя 2026-12-06).
+/// «Источники»: приоритет, переключатели площадок, «Видео YouTube» и ключ Jamendo.
 struct SourcesSection: View {
     @Environment(AppModel.self) private var app
     @Environment(SettingsStore.self) private var settings
@@ -36,6 +35,13 @@ struct SourcesSection: View {
 
     var body: some View {
         Section {
+            NavigationLink {
+                SourcePriorityView()
+            } label: {
+                LabeledContent(
+                    "Приоритет площадок",
+                    value: preferences.priorityOrder == nil ? "Авто" : "Вручную")
+            }
             ForEach(app.sources.providers, id: \.self) { provider in
                 Toggle(isOn: enabled(provider)) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -67,7 +73,12 @@ struct SourcesSection: View {
         } header: {
             Text("Источники")
         } footer: {
-            Text("Поиск идёт по всем включённым источникам одним списком, видео YouTube — группой под ним. Сохраняется лучший файл: без потерь, затем Яндекс Музыка (со входом и Плюсом), YouTube, SoundCloud (AAC 160, без отрывков Go+), затем остальные по качеству — MP3 320, MP3 128; не вышло — следующий источник. Слушать — сначала YouTube. Ключ Jamendo получи сам на devportal.jamendo.com.")
+            Text(
+                """
+                Поиск идёт по всем доступным площадкам одним списком. Видео YouTube идут отдельной группой. \
+                Ключ Jamendo можно получить на devportal.jamendo.com.
+                """
+            )
         }
         .onAppear { keyDraft = settings[.jamendoClientID] }
         .task { await app.yandex.checkAccount() }
@@ -109,13 +120,13 @@ struct SourcesSection: View {
         if provider == .yandex { return yandexCaption }
         if provider == .soundcloud {
             return app.sources.status.note(for: .soundcloud)
-                ?? "запасной после Яндекса и YouTube: AAC 160 → наш формат; отрывки Go+ не сохраняю"
+                ?? "полные версии треков, AAC 160"
         }
         if !preferences.isActive(provider) { return "нужен client_id — ниже" }
         return app.sources.status.note(for: provider)
     }
 
-    /// План 29, решение 12: порядок источников не настраивается — подпись говорит, что Яндекс делает сейчас.
+    /// Вход и подписка определяют, доступны ли полные треки Яндекса.
     private var yandexCaption: String {
         switch app.yandex.audioAccess {
         case .signedOut:
@@ -124,8 +135,7 @@ struct SourcesSection: View {
             return "Нужна подписка Плюс — без неё Яндекс отдаёт только отрывки"
         case .ready:
             if let note = app.sources.status.note(for: .yandex) { return note }
-            let first = "сохраняю отсюда первым (MP3 320 → наш формат), YouTube — запасной"
-            return app.yandex.hasPlus == true ? "Плюс есть: " + first : first
+            return app.yandex.hasPlus == true ? "Плюс активен, MP3 320" : "Полные треки, MP3 320"
         }
     }
 

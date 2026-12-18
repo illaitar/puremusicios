@@ -209,7 +209,7 @@ final class AppModel {
         self.yandex = migration.importer
         self.backgroundDownloads = Self.makeBackgroundDownloads(
             store: store, board: board, jobs: migration.jobs,
-            bytes: bytes, source: source)
+            bytes: bytes, source: source, preferences: preferences)
         let analysisService = AnalysisService(store: store)
         self.analysis = AnalysisBackfillRunner(service: analysisService)
         // План 12: кэш анализов переходов; новое в нём — переходы следующих пересчитываются.
