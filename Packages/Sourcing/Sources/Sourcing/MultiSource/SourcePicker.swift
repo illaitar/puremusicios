@@ -27,33 +27,13 @@ public struct SourcePicker: Sendable {
     }
 
     /// Предложения в порядке попыток; пустым не бывает: нечего пробовать — честная причина (`SourceAccessError`).
-    public func attempts(for display: Candidate, preferences snapshot: SourcePreferences? = nil,
-                         including additional: [SourceOffer] = []) async throws -> [SourceOffer] {
-        try await plan(for: display, preferences: snapshot ?? preferences.current, including: additional).offers
-    }
-
-    public struct AttemptPlan: Sendable {
-        public let offers: [SourceOffer]
-        public let searched: Set<Provider>
-        public let remainingLookupTime: Double?
-    }
-
-    public func plan(for display: Candidate, preferences prefs: SourcePreferences,
-                     including additional: [SourceOffer]) async throws -> AttemptPlan {
+    public func attempts(for display: Candidate, preferences snapshot: SourcePreferences? = nil) async throws -> [SourceOffer] {
+        let prefs = snapshot ?? preferences.current
         let known = book.offers(for: display.id)
-        var offers = known ?? [Self.assumed(display)]
-        let providersWithFile = Set(offers.filter { $0.saveQuality != nil }.map(\.provider))
-        offers += additional.filter { !providersWithFile.contains($0.provider) }
+        let offers = known ?? [Self.assumed(display)]
         var usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
-        var searched = Set<Provider>()
-        var remainingLookupTime: Double?
-        if let order = prefs.priorityOrder {
-            let best = SourceRanking.forSaving(usable, priority: order).first?.provider
-            searched = SourceLookup.higherPriority(than: best, known: offers, order: order)
-            let started = ContinuousClock.now
-            usable += await lookup(display, skipping: [], prefs: prefs, only: searched)
-            let elapsed = (ContinuousClock.now - started).components
-            remainingLookupTime = max(0, lookupDeadline - Double(elapsed.seconds) - Double(elapsed.attoseconds) / 1e18)
+        if var manual = manualAttempts(for: display, preferences: prefs) {
+            usable = await manual.prepareKnown()
         } else if !usable.contains(where: { $0.saveQuality?.lossless == true }),
                   !(known == nil && display.provider == .yandex && !usable.isEmpty),
                   known == nil || usable.isEmpty {
@@ -61,29 +41,29 @@ public struct SourcePicker: Sendable {
         }
         try Task.checkCancellation()
         guard !usable.isEmpty else { throw Self.reason(display, offers: offers, prefs: prefs) }
-        let ranked = SourceRanking.forSaving(usable, priority: prefs.priorityOrder)
-        return AttemptPlan(offers: ranked.map { Self.saving($0, as: display) }, searched: searched,
-                           remainingLookupTime: remainingLookupTime)
+        return SourceRanking.forSaving(usable, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
     }
 
-    /// План 29: все попытки упали — тот же трек у включённых источников, которых ещё не пробовали (только
-    /// подтверждённое совпадение), в порядке сохранения и под видом строки. YouTube под проверкой на робота → Яндекс;
-    /// Яндекс без Плюса → YouTube. Ничего — пусто.
+    public func manualAttempts(for display: Candidate, preferences prefs: SourcePreferences,
+                               including additional: [SourceOffer] = [], only: Set<Provider>? = nil) -> SourceAttempts? {
+        guard let order = prefs.priorityOrder else { return nil }
+        var offers = additional
+        let supplied = Set(additional.map(\.provider))
+        offers += (book.offers(for: display.id) ?? [Self.assumed(display)]).filter { !supplied.contains($0.provider) }
+        return SourceAttempts(display: display, offers: offers, sources: sources, preferences: prefs, order: order,
+                              use: .file, only: only, deadline: lookupDeadline)
+    }
+
+    public func unavailableReason(for display: Candidate, preferences prefs: SourcePreferences) -> SourceAccessError {
+        Self.reason(display, offers: book.offers(for: display.id) ?? [Self.assumed(display)], prefs: prefs)
+    }
+
+    /// Повторный поиск подтверждённой версии у площадок, которых ещё не пробовали.
     public func fallbacks(for display: Candidate, skipping tried: Set<Provider>,
-                          preferences snapshot: SourcePreferences? = nil,
-                          including additional: [SourceOffer] = [], alreadySearched: Set<Provider> = [],
-                          remainingLookupTime: Double? = nil) async -> [SourceOffer] {
+                          preferences snapshot: SourcePreferences? = nil) async -> [SourceOffer] {
         let prefs = snapshot ?? preferences.current
-        var known = additional.filter { prefs.isActive($0.provider) && !tried.contains($0.provider) }
-        if prefs.priorityOrder != nil {
-            let covered = tried.union(known.map(\.provider))
-            known += (book.offers(for: display.id) ?? []).filter {
-                prefs.isActive($0.provider) && $0.saveQuality != nil && !covered.contains($0.provider)
-            }
-        }
-        let skipping = tried.union(known.map(\.provider)).union(alreadySearched)
-        let found = await lookup(display, skipping: skipping, prefs: prefs, deadline: remainingLookupTime)
-        return SourceRanking.forSaving(known + found, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
+        let found = await lookup(display, skipping: tried, prefs: prefs)
+        return SourceRanking.forSaving(found, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
     }
 
     public var currentPreferences: SourcePreferences { preferences.current }
@@ -101,12 +81,9 @@ public struct SourcePicker: Sendable {
 
     /// Тот же трек у включённых источников, которых у строки ещё нет. Не успел или упал — просто без него:
     /// сохранение пойдёт из того, что есть.
-    func lookup(_ display: Candidate, skipping: Set<Provider>, prefs: SourcePreferences,
-                only: Set<Provider>? = nil, deadline: Double? = nil) async -> [SourceOffer] {
-        let seconds = deadline ?? lookupDeadline
-        guard seconds > 0 else { return [] }
-        return await SourceLookup.find(display, among: sources, preferences: prefs, skipping: skipping,
-                                       only: only, deadline: seconds) { $0.saveQuality }
+    func lookup(_ display: Candidate, skipping: Set<Provider>, prefs: SourcePreferences) async -> [SourceOffer] {
+        await SourceLookup.find(display, among: sources, preferences: prefs, skipping: skipping,
+                                deadline: lookupDeadline) { $0.saveQuality }
     }
 
     /// Тот же трек, и это подтверждено длительностями (известны обе) или альбомами (известны оба). У строки без

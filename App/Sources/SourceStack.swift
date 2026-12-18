@@ -119,8 +119,11 @@ final class StreamRoutes: Sendable {
         try await resolveRoute(display).stream
     }
 
-    func resolveRoute(_ display: Candidate) async throws -> RoutedStream {
-        let stream = try await router.playableStream(for: display)
+    func resolveRoute(_ display: Candidate, allowPriorityLookup: Bool = true) async throws
+        -> RoutedStream
+    {
+        let stream = try await router.playableStream(
+            for: display, allowPriorityLookup: allowPriorityLookup)
         routed.withLock { $0[display.id] = stream.candidate }
         return stream
     }

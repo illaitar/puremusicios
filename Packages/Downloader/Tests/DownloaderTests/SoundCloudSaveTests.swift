@@ -266,6 +266,16 @@ struct SoundCloudSaveTests {
         #expect(try s.store.trackDetails(id: trackID)?.provider == .soundcloud)
     }
 
+    @Test func manualFallbackChecksMissingYandexBeforeKnownSoundCloud() async throws {
+        let settings = SourcePreferences(yandex: .ready, priority: [.youtube, .yandex, .soundcloud])
+        let s = try setup(display: Self.row, offers: [SourcePicker.assumed(Self.row), Self.soundcloudOffer],
+                          yandexError: nil, yandexLookup: [Self.yandexTwin], prefs: settings)
+        let trackID = try #require(savedTrackID(await collectRouted(await s.router.save(Self.row))))
+        #expect(s.calls.all == [.youtube, .yandex])
+        #expect(s.yandexLookups.lookups.all == [Self.row.id])
+        #expect(try s.store.trackDetails(id: trackID)?.provider == .yandex)
+    }
+
     /// Фоновая задача YouTube при паузе, в Яндекс не вошли — уверенное совпадение у SoundCloud; YouTube не тронут.
     @Test func backgroundJobDuringYouTubePauseIsRescuedBySoundCloud() async throws {
         let s = try setup(display: Self.row, offers: nil, soundcloudLookup: [Self.soundcloudOffer],

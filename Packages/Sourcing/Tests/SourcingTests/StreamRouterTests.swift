@@ -59,6 +59,30 @@ struct StreamRouterTests {
         #expect(ya.lookups.all.isEmpty)
     }
 
+    @Test func manualFallbackLooksUpLowerProviderAfterOnlyKnownStreamFails() async throws {
+        let yt = FakeOfferSource(provider: .youtube, streamError: URLError(.timedOut))
+        let soundcloud = Candidate.make(.soundcloud, "s", "True Love Waits", "Radiohead", seconds: 285)
+        let match = SourceOffer(candidate: soundcloud, saveQuality: .soundcloudExpected,
+                                streamQuality: .soundcloudExpected, uploader: "Radiohead")
+        let sc = FakeOfferSource(provider: .soundcloud, lookupOffers: [match], stream: Self.mp3)
+        let r = router([yt, sc], prefs: SourcePreferences(priority: [.youtube, .soundcloud]))
+        #expect(try await r.playableStream(for: Tracks.yt).provider == .soundcloud)
+        #expect(yt.streams.all == [Tracks.yt.providerID] && sc.lookups.all == [Tracks.yt.id])
+    }
+
+    @Test func manualFallbackDiscoversMiddleSourceBeforeKnownLowerStream() async throws {
+        let yt = FakeOfferSource(provider: .youtube, streamError: URLError(.timedOut))
+        let ya = Candidate.make(.yandex, "y", "True Love Waits", "Radiohead", seconds: 285)
+        let match = SourceOffer(candidate: ya, saveQuality: .yandexExpected, streamQuality: .yandexExpected)
+        let yandex = FakeOfferSource(provider: .yandex, lookupOffers: [match], stream: Self.mp3)
+        let archive = FakeOfferSource(provider: .archive, stream: Self.mp3)
+        let book = OfferBook.with(Tracks.yt, [.youtube(Tracks.yt), .flac(Tracks.ia)])
+        let r = router([yt, yandex, archive], book: book,
+                       prefs: SourcePreferences(yandex: .ready, priority: [.youtube, .yandex, .archive]))
+        #expect(try await r.playableStream(for: Tracks.yt).provider == .yandex)
+        #expect(yandex.lookups.all == [Tracks.yt.id] && archive.streams.all.isEmpty)
+    }
+
     @Test func lastFailureNamesItsSource() async {
         let archive = FakeOfferSource(provider: .archive, streamError: URLError(.cannotConnectToHost))
         let r = router([archive], book: .with(Tracks.iaLive, [.flac(Tracks.iaLive)]))

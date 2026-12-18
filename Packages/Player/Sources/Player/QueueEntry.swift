@@ -57,6 +57,7 @@ public struct StreamLinks {
     }
 
     public var resolve: @MainActor (StreamRequest) async throws -> StreamLink
+    public var resolveAhead: (@MainActor (StreamRequest) async throws -> StreamLink)?
     public var forget: @MainActor (StreamRequest) -> Void
     /// Пре-резолв: положить ссылку в кэш заранее, пока играет трек перед потоком (свой движок, план 10b), — стык
     /// потом берёт её из кэша (`resolve` → `fromCache`) и не ждёт сети. Ошибок не бросает: не вышло — `resolve` добудет сам.
@@ -64,6 +65,7 @@ public struct StreamLinks {
     public var youtubeCache: @MainActor (StreamRequest) -> YouTubeCachePolicy
     public var didUseYouTubeCache: @MainActor (StreamRequest) -> Void
     public var deferUntilStart: @MainActor (StreamRequest) -> Bool
+    public var retryAtStart: @MainActor () -> Bool
     public var refreshYouTube: (@MainActor (String) async throws -> ByteLink)?
 
     public init(resolve: @escaping @MainActor (StreamRequest) async throws -> StreamLink,
@@ -72,13 +74,17 @@ public struct StreamLinks {
                 youtubeCache: @escaping @MainActor (StreamRequest) -> YouTubeCachePolicy = { _ in .first },
                 didUseYouTubeCache: @escaping @MainActor (StreamRequest) -> Void = { _ in },
                 deferUntilStart: @escaping @MainActor (StreamRequest) -> Bool = { _ in false },
+                resolveAhead: (@MainActor (StreamRequest) async throws -> StreamLink)? = nil,
+                retryAtStart: @escaping @MainActor () -> Bool = { false },
                 refreshYouTube: (@MainActor (String) async throws -> ByteLink)? = nil) {
         self.resolve = resolve
+        self.resolveAhead = resolveAhead
         self.forget = forget
         self.prefetch = prefetch
         self.youtubeCache = youtubeCache
         self.didUseYouTubeCache = didUseYouTubeCache
         self.deferUntilStart = deferUntilStart
+        self.retryAtStart = retryAtStart
         self.refreshYouTube = refreshYouTube
     }
 }

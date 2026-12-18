@@ -173,6 +173,7 @@ public final class PlayerEngine {
     @ObservationIgnored private var appendResumesAt: Int?
     @ObservationIgnored private var streamDeferredUntilStart: UUID?
     @ObservationIgnored private var streamPreparationRevision = 0
+    @ObservationIgnored private var streamRoutingChangePending = false
     /// Место потока очереди, чья ссылка уже добывается заранее (`prefetchFollowingStream`): один раз на место.
     @ObservationIgnored private var prefetchedSlot: UUID?
     /// План 19: общее хранилище байтов потоков. Есть — поток с Opus играет свой движок; nil — AVQueuePlayer.
@@ -983,7 +984,7 @@ public final class PlayerEngine {
 
     /// Очередь на AVQueuePlayer с index (до плана 19 — тело `start`).
     private func startOnQueuePlayer(at index: Int, autoplay: Bool, from position: Double,
-                                    firstStreamLink: StreamLink? = nil) async {
+                                    firstStreamItem: AVPlayerItem? = nil) async {
         let token = nextGeneration()
         releaser.retire(player.items())
         player.pause()
@@ -1000,8 +1001,8 @@ public final class PlayerEngine {
         while next < queue.count {
             do {
                 let entry = queue[next]
-                if next == index, let firstStreamLink, case .stream(let request) = entry.content {
-                    first = try await makeStreamItem(request, slot: entry.slot, resolved: firstStreamLink)
+                if next == index, let firstStreamItem {
+                    first = firstStreamItem
                 } else {
                     first = try await makeItem(entry)
                 }
@@ -1018,6 +1019,7 @@ public final class PlayerEngine {
             isStarting = false
             currentIndex = queue.count - 1
             wantsPlaying = false
+            applyPendingStreamRoutingChange()
             sync()
             return
         }
@@ -1034,6 +1036,7 @@ public final class PlayerEngine {
             elapsedSeconds = 0
         }
         isStarting = false
+        applyPendingStreamRoutingChange()
         if wantsPlaying {
             sessionActivator()       // на паузе (пересборка при смене эквалайзера) сессию не трогаем: чужой звук играет
             player.play()
@@ -1059,7 +1062,7 @@ public final class PlayerEngine {
                 return
             }
             do {
-                let item = try await makeItem(entry)
+                let item = try await makeItem(entry, ahead: player.currentItem != nil)
                 guard token == generation else { return }
                 itemIndex[ObjectIdentifier(item)] = i
                 player.insert(item, after: nil)
@@ -1070,6 +1073,10 @@ public final class PlayerEngine {
                 }
             } catch {
                 guard token == generation else { return }
+                if entry.isStream, player.currentItem != nil, streamLinks?.retryAtStart() == true {
+                    streamDeferredUntilStart = entry.slot
+                    return
+                }
                 failure = error as? PlayerError ?? .unplayable(trackID: entry.id)
             }
             i += 1
@@ -1119,17 +1126,18 @@ public final class PlayerEngine {
     public func streamRoutingChanged() {
         streamPreparationRevision += 1
         prefetchedSlot = nil
-        if !isStarting { sync() }
+        if isStarting {
+            streamRoutingChangePending = true
+            return
+        }
+        streamRoutingChangePending = false
+        sync()
         let currentSlot = currentEntry?.slot
         guard queue.contains(where: { $0.isStream && $0.slot != currentSlot }) else { return }
         let obsolete = prepared.filter { $0.key != currentSlot }
         for slot in obsolete.keys {
             prepared[slot] = nil
             preparedFromYouTubeCache.remove(slot)
-        }
-        guard !isStarting else {
-            for track in obsolete.values { track.close() }
-            return
         }
         let rebuild = rebuildUpcoming()
         if !obsolete.isEmpty {
@@ -1138,6 +1146,10 @@ public final class PlayerEngine {
                 for track in obsolete.values { track.close() }
             }
         }
+    }
+
+    private func applyPendingStreamRoutingChange() {
+        if streamRoutingChangePending { streamRoutingChanged() }
     }
 
     /// Остановка без очереди: играть нечего, экран блокировки пуст.
@@ -1273,25 +1285,26 @@ public final class PlayerEngine {
     var queuePlayerRates: (rate: Float, defaultRate: Float) { (player.rate, player.defaultRate) }
 
     /// Элемент очереди: трек — файлом, поток — по ссылке (`makeStreamItem`).
-    func makeItem(_ entry: QueueEntry) async throws -> AVPlayerItem {
+    func makeItem(_ entry: QueueEntry, ahead: Bool = false) async throws -> AVPlayerItem {
         switch entry.content {
         case .track(let track): return try await makeItem(track)
-        case .stream(let request): return try await makeStreamItem(request, slot: entry.slot)
+        case .stream(let request): return try await makeStreamItem(request, slot: entry.slot, ahead: ahead)
         }
     }
 
     /// Поток очереди: ссылка у `streamLinks` (кэш пре-резолва), проверка — как у `playStream`. Ссылка из кэша
     /// не заиграла — забыть и добыть заново, один раз (как `Listening`). Звук — фабрикой потока (эквалайзер).
-    private func makeStreamItem(_ request: StreamRequest, slot: UUID, resolved: StreamLink? = nil) async throws -> AVPlayerItem {
+    private func makeStreamItem(_ request: StreamRequest, slot: UUID, resolved: StreamLink? = nil,
+                                ahead: Bool = false) async throws -> AVPlayerItem {
         let token = generation
         guard let links = streamLinks else { throw PlayerError.streamFailed(id: request.id, network: false) }
         var link: StreamLink
-        if let resolved { link = resolved } else { link = try await Self.resolve(request, links) }
+        if let resolved { link = resolved } else { link = try await Self.resolve(request, links, ahead: ahead) }
         var asset = Self.streamAsset(link.url)
         var ready = await readiness(of: asset)
         if link.fromCache, !ready.isPlayable {
             links.forget(request)
-            link = try await Self.resolve(request, links)
+            link = try await Self.resolve(request, links, ahead: ahead)
             asset = Self.streamAsset(link.url)
             ready = await readiness(of: asset)
         }
@@ -1316,8 +1329,9 @@ public final class PlayerEngine {
     }
 
     /// Ссылка у приложения; его ошибка — как есть (`PlayerError`), чужая — по виду (сеть или сам поток).
-    private static func resolve(_ request: StreamRequest, _ links: StreamLinks) async throws -> StreamLink {
+    private static func resolve(_ request: StreamRequest, _ links: StreamLinks, ahead: Bool = false) async throws -> StreamLink {
         do {
+            if ahead, let resolveAhead = links.resolveAhead { return try await resolveAhead(request) }
             return try await links.resolve(request)
         } catch let error as PlayerError {
             throw error
@@ -1791,9 +1805,9 @@ public final class PlayerEngine {
                     stopEngine()
                     await startOnQueuePlayer(at: next, autoplay: autoplay, from: from)
                     return
-                case .resolved(let link):
+                case .resolved(let item):
                     stopEngine()
-                    await startOnQueuePlayer(at: next, autoplay: autoplay, from: from, firstStreamLink: link)
+                    await startOnQueuePlayer(at: next, autoplay: autoplay, from: from, firstStreamItem: item)
                     return
                 case .failed(let error):
                     failure = error
@@ -1825,6 +1839,7 @@ public final class PlayerEngine {
                 fileDuration = duration
                 if next != index { elapsedSeconds = 0 }
                 isStarting = false
+                applyPendingStreamRoutingChange()
                 if transitionsStale {
                     // План 12: анализ или настройки поменялись, пока собирался старт.
                     transitionsStale = false
@@ -1850,6 +1865,7 @@ public final class PlayerEngine {
         isStarting = false
         currentIndex = queue.count - 1
         wantsPlaying = false
+        applyPendingStreamRoutingChange()
         sync()
     }
 
@@ -2028,7 +2044,7 @@ public final class PlayerEngine {
         case ready(StreamTrack)
         /// Не Opus, не YouTube или нет хранилища: этот поток играет AVQueuePlayer (план 16).
         case fallback
-        case resolved(StreamLink)
+        case resolved(AVPlayerItem)
         case failed(PlayerError)
     }
 
@@ -2055,7 +2071,11 @@ public final class PlayerEngine {
                 link = known
             } else {
                 do {
-                    link = try await links.resolve(request)
+                    if ahead, let resolveAhead = links.resolveAhead {
+                        link = try await resolveAhead(request)
+                    } else {
+                        link = try await links.resolve(request)
+                    }
                 } catch {
                     try Task.checkCancellation()
                     guard complete != nil, !(error is CancellationError), (error as? URLError)?.code != .cancelled else {
@@ -2064,13 +2084,23 @@ public final class PlayerEngine {
                     link = nil
                 }
             }
+            var useCache = link == nil || link?.provider == .youtube || link?.bytes?.key.videoID == videoID
+            if !useCache || complete == nil, let link, link.bytes == nil {
+                guard !ahead else { return .fallback }
+                do {
+                    return .resolved(try await makeStreamItem(request, slot: entry.slot, resolved: link))
+                } catch {
+                    try Task.checkCancellation()
+                    guard complete != nil, !(error is CancellationError) else { throw error }
+                    useCache = true
+                }
+            }
             let track: StreamTrack
-            let cached = complete != nil && (link == nil || link?.provider == .youtube || link?.bytes?.key.videoID == videoID)
-            if cached, let complete {
+            let cached = useCache && complete != nil
+            if useCache, let complete {
                 track = try await StreamTrack.open(entry: complete, source: nil, refresh: nil)
             } else {
-                guard let link else { return .fallback }
-                guard let source = link.bytes else { return .resolved(link) }
+                guard let source = link?.bytes else { return .fallback }
                 track = try await StreamTrack.open(entry: store.entry(source.key), source: source, refresh: {
                     [weak self] in
                     guard let self else { throw ByteFetchError.noLink }

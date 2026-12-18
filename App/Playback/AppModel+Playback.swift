@@ -77,21 +77,8 @@ extension AppModel {
         let preferences = sources.preferences
         player.streamLinks = StreamLinks(
             resolve: { [weak self] request in
-                guard let candidate = self?.queueStreamCandidate(request) else {
-                    throw PlayerError.streamFailed(id: request.id, network: false)
-                }
-                do {
-                    let route = try await streams.resolveRoute(candidate)
-                    let stream = route.stream
-                    return StreamLink(
-                        url: stream.url, durationSeconds: stream.durationSeconds,
-                        fromCache: stream.fromCache, bytes: stream.bytes, provider: route.provider)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    throw PlayerError.streamUnavailable(
-                        id: request.id, reason: ErrorText.stream(error))
-                }
+                guard let self else { throw CancellationError() }
+                return try await self.queueStreamLink(request, allowPriorityLookup: true)
             },
             forget: { [weak self] request in
                 guard let candidate = self?.queueStreamCandidate(request) else { return }
@@ -117,7 +104,32 @@ extension AppModel {
                 guard let candidate = self?.queueStreamCandidate(request) else { return false }
                 return streams.router.needsPriorityLookup(for: candidate)
             },
+            resolveAhead: { [weak self] request in
+                guard let self else { throw CancellationError() }
+                return try await self.queueStreamLink(request, allowPriorityLookup: false)
+            },
+            retryAtStart: { preferences.current.priorityOrder != nil },
             refreshYouTube: { videoID in try await streams.refreshYouTube(videoID) })
+    }
+
+    private func queueStreamLink(_ request: StreamRequest, allowPriorityLookup: Bool) async throws
+        -> StreamLink
+    {
+        guard let candidate = queueStreamCandidate(request) else {
+            throw PlayerError.streamFailed(id: request.id, network: false)
+        }
+        do {
+            let route = try await sources.streams.resolveRoute(
+                candidate, allowPriorityLookup: allowPriorityLookup)
+            let stream = route.stream
+            return StreamLink(
+                url: stream.url, durationSeconds: stream.durationSeconds,
+                fromCache: stream.fromCache, bytes: stream.bytes, provider: route.provider)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw PlayerError.streamUnavailable(id: request.id, reason: ErrorText.stream(error))
+        }
     }
 
     private func queueStreamCandidate(_ request: StreamRequest) -> Candidate? {

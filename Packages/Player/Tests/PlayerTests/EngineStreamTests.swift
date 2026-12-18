@@ -159,8 +159,8 @@ struct EngineStreamTests {
         await engine.settleEngine()
     }
 
-    @Test(arguments: [false, true])
-    func manualPriorityConsultsRouterBeforeCompleteYouTubeCache(offline: Bool) async throws {
+    @Test(arguments: ["preferred", "offline", "invalid"])
+    func manualPriorityConsultsRouterBeforeCompleteYouTubeCache(scenario: String) async throws {
         let (paths, _) = try EngineFixtures.makeLibrary([])
         let engine = PlayerEngine(paths: paths, savedTracks: .engine(nil, outputVolume: 0))
         engine.nowPlayingSink = { _, _, _ in }
@@ -172,14 +172,15 @@ struct EngineStreamTests {
         var usedCache = false
         engine.streamLinks = StreamLinks(resolve: { _ in
             resolved += 1
-            if offline { throw URLError(.notConnectedToInternet) }
-            return StreamLink(url: StreamPlaybackTests.fixture, durationSeconds: 10, provider: .soundcloud)
+            if scenario == "offline" { throw URLError(.notConnectedToInternet) }
+            let url = scenario == "invalid" ? paths.caches.appending(path: "missing.m4a") : StreamPlaybackTests.fixture
+            return StreamLink(url: url, durationSeconds: 10, provider: .soundcloud)
         }, forget: { _ in }, youtubeCache: { _ in .fallback }, didUseYouTubeCache: { _ in usedCache = true })
         _ = await engine.play([.stream(StreamRequest(Self.item(bytes: nil)))], startAt: 0)
         #expect(engine.failure == nil)
         #expect(resolved == 1)
-        #expect(usedCache == offline)
-        #expect((engine.currentPlayerItem == nil) == offline)
+        #expect(usedCache == (scenario != "preferred"))
+        #expect((engine.currentPlayerItem == nil) == (scenario != "preferred"))
         engine.pause()
         await engine.settleEngine()
     }

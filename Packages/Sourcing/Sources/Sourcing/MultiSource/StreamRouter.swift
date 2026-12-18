@@ -41,32 +41,52 @@ public struct StreamRouter: Sendable {
     public func playableStream(for display: Candidate, allowPriorityLookup: Bool = true) async throws -> RoutedStream {
         let prefs = preferences.current
         let known = known(for: display)
-        var ordered = Self.ordered(known, prefs: prefs)
+        let ordered = Self.ordered(known, prefs: prefs)
+        var lastError = Self.unavailableReason(for: display, prefs: prefs)
         if allowPriorityLookup, let order = prefs.priorityOrder {
-            let higher = SourceLookup.higherPriority(than: ordered.first?.provider, known: known, order: order)
-            let found = await SourceLookup.find(display, among: sources, preferences: prefs, only: higher,
-                                                deadline: lookupDeadline) { $0.streamQuality }
-            ordered = Self.ordered(ordered + found, prefs: prefs)
+            let providers = Set(sources.map(\.provider))
+            var choices = SourceAttempts(display: display, offers: known, sources: sources, preferences: prefs,
+                                         order: order, use: .stream, only: providers, deadline: lookupDeadline)
+            while true {
+                let offers = await choices.next()
+                try Task.checkCancellation()
+                guard !offers.isEmpty else { throw lastError }
+                do {
+                    return try await resolve(offers, initialError: lastError)
+                } catch {
+                    if Self.cancelled(error) { throw error }
+                    lastError = error
+                }
+            }
         }
-        try Task.checkCancellation()
-        guard !ordered.isEmpty else {
-            if !prefs.isEnabled(display.provider) { throw SourceAccessError.disabled(display.provider) }
-            if display.provider == .yandex, let refusal = prefs.yandex.refusal { throw refusal }
-            if !prefs.isActive(display.provider) { throw SourceAccessError.notConfigured(display.provider) }
-            throw SourceAccessError.notStreamable(display.provider)
-        }
-        var lastError: Error = SourceAccessError.notStreamable(display.provider)
-        for offer in ordered {
+        return try await resolve(ordered, initialError: lastError)
+    }
+
+    private func resolve(_ offers: [SourceOffer], initialError: Error) async throws -> RoutedStream {
+        var lastError = initialError
+        for offer in offers {
+            try Task.checkCancellation()
             guard let source = sources.first(where: { $0.provider == offer.provider }) else { continue }
             do {
                 let stream = try await source.playableStream(providerID: offer.candidate.providerID)
                 return RoutedStream(stream: stream, candidate: offer.candidate)
             } catch {
-                if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+                if Self.cancelled(error) { throw error }
                 lastError = SourceAccessError.surface(error, provider: offer.provider)
             }
         }
         throw lastError
+    }
+
+    private static func unavailableReason(for display: Candidate, prefs: SourcePreferences) -> Error {
+        if !prefs.isEnabled(display.provider) { return SourceAccessError.disabled(display.provider) }
+        if display.provider == .yandex, let refusal = prefs.yandex.refusal { return refusal }
+        if !prefs.isActive(display.provider) { return SourceAccessError.notConfigured(display.provider) }
+        return SourceAccessError.notStreamable(display.provider)
+    }
+
+    private static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     private func known(for display: Candidate) -> [SourceOffer] {

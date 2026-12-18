@@ -182,14 +182,18 @@ public actor SaveRouter {
         }
         emit(RoutedState(state: .resolving, provider: display.provider))
         let prefs = picker.currentPreferences
-        if display.provider == .youtube, group == Self.backgroundGroup, youtubeBlocked() {
+        let blocked = display.provider == .youtube && group == Self.backgroundGroup && youtubeBlocked()
+        if prefs.priorityOrder != nil {
+            await runManual(display, token: token, group: group, preferences: prefs, blocked: blocked, emit: emit)
+            return
+        }
+        if blocked {
             await runDuringBlock(display, token: token, group: group, preferences: prefs, emit: emit)
             return
         }
-        let mapped = prefs.priorityOrder.flatMap { _ in mappedYandexOffer(for: display, preferences: prefs) }
-        let plan: SourcePicker.AttemptPlan
+        let attempts: [SourceOffer]
         do {
-            plan = try await picker.plan(for: display, preferences: prefs, including: [mapped].compactMap { $0 })
+            attempts = try await picker.attempts(for: display, preferences: prefs)
         } catch let error as SourceAccessError {
             emit(RoutedState(state: .failed(DownloadFailure(access: error)), provider: error.provider ?? display.provider))
             return
@@ -199,20 +203,18 @@ public actor SaveRouter {
         }
         var last = RoutedState(state: .failed(.sourceUnavailable), provider: display.provider)
         var tried = Set<Provider>()
-        switch await tryOffers(plan.offers, display: display, token: token, group: group, tried: &tried, last: &last,
+        switch await tryOffers(attempts, display: display, token: token, group: group, tried: &tried, last: &last,
                                emit: emit) {
         case .finished: return
         case .exhausted: break
         }
         // Все упали (не «нет места», не запись, не остановка) — тот же трек у тех, кого ещё не пробовали.
         var more: [SourceOffer] = []
-        if prefs.priorityOrder == nil, !tried.contains(.yandex),
-           let mapped = mappedYandexOffer(for: display, preferences: picker.currentPreferences) {
+        if !tried.contains(.yandex), let mapped = mappedYandexOffer(for: display, preferences: prefs) {
             more = [mapped]
         }
         more += await picker.fallbacks(for: display, skipping: tried.union(more.map(\.provider)),
-                                       preferences: prefs.priorityOrder == nil ? nil : prefs,
-                                       alreadySearched: plan.searched, remainingLookupTime: plan.remainingLookupTime)
+                                       preferences: prefs)
         more = more.filter { queues[$0.provider] != nil }
         if !more.isEmpty, !stopped(display.id, token) {
             DebugLog.append("save \(display.id) fallback after=\(tried.map(\.rawValue).sorted().joined(separator: ",")) "
@@ -221,6 +223,30 @@ public actor SaveRouter {
                                                 last: &last, emit: emit) { return }
         }
         emit(last)
+    }
+
+    private func runManual(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
+                           blocked: Bool, emit: @Sendable (RoutedState) -> Void) async {
+        let available = Set(queues.keys)
+        let eligible = blocked ? available.intersection([.yandex, .soundcloud]) : available
+        let mapped = mappedYandexOffer(for: display, preferences: preferences)
+        guard var choices = picker.manualAttempts(for: display, preferences: preferences,
+                                                  including: [mapped].compactMap { $0 }, only: eligible) else { return }
+        let reason = picker.unavailableReason(for: display, preferences: preferences)
+        let blockedState = RoutedState(state: .failed(.youtubeBlocked), provider: .youtube)
+        var last = RoutedState(state: .failed(DownloadFailure(access: reason)), provider: reason.provider ?? display.provider)
+        var tried = Set<Provider>()
+        while !stopped(display.id, token) {
+            let offers = await choices.next().map { SourcePicker.saving($0, as: display) }
+            if offers.isEmpty { break }
+            if case .finished = await tryOffers(offers, display: display, token: token, group: group, tried: &tried,
+                                               last: &last, emit: emit) { return }
+        }
+        if stopped(display.id, token) {
+            emit(RoutedState(state: .cancelled, provider: last.provider))
+        } else {
+            emit(blocked ? blockedState : last)
+        }
     }
 
     /// Пауза сети YouTube, фоновая задача строки YouTube: YouTube не трогаем. Сначала известный Яндекс (сопоставление
@@ -233,7 +259,7 @@ public actor SaveRouter {
         var tried = Set<Provider>()
         var last = walled
         let mapped = mappedYandexOffer(for: display, preferences: preferences)
-        if preferences.priorityOrder == nil, queues[.yandex] != nil, let mapped {
+        if queues[.yandex] != nil, let mapped {
             DebugLog.append("save \(display.id) youtube paused, via=\(mapped.candidate.id)", paths: store.paths)
             if case .finished = await tryOffers([mapped], display: display, token: token, group: group, tried: &tried,
                                                 last: &last, emit: emit) { return }
@@ -246,7 +272,7 @@ public actor SaveRouter {
             return
         }
         let offers = await picker.fallbacks(for: display, skipping: Set(Provider.allCases).subtracting(wanted),
-                                            preferences: preferences, including: [mapped].compactMap { $0 })
+                                            preferences: preferences)
             .filter { wanted.contains($0.provider) }
         guard !offers.isEmpty else {
             emit(walled)
