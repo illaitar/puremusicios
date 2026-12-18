@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 // План 17, часть 1: разделение трека на 4 стема (HTDemucs v4, Core ML). Без зависимостей: только системные

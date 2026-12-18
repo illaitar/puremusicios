@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 /// Распознавание песни с микрофона (поток shazam): отпечаток в формате Shazam считается на телефоне, на сервер уходит

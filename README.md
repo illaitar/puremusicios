@@ -60,9 +60,11 @@ Design specifications and HTML mockups live in [`docs/superpowers/specs/`](docs/
 ## Building & Running
 
 ### Requirements
-- macOS with Xcode 26+ (Swift 6.x)
+- macOS with Xcode 27 or later (Swift 6.4 compiler)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - Free Apple ID (or Apple Developer account) for signing
+
+The recommended compiler patch is Swift 6.4.4, included in Xcode 27.3 and pinned by `.swift-version` for Swiftly. Xcode uses Swift 6 language mode.
 
 ### Setup
 1. Clone the repository and fetch the CoreML HTDemucs model (~200 MB, hosted in GitHub Releases to keep git clone small):

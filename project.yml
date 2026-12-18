@@ -142,6 +142,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PLASTINKA_BUNDLE_ID)
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
+        # Открытый toolchain Swift требует явного включения оверлея PhotosUI для SwiftUI.
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xfrontend -enable-cross-import-overlays"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Акцент — жёлтый значка (#FFD60A). Приложение только тёмное (UIUserInterfaceStyle: Dark), светлого варианта нет.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
