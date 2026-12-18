@@ -107,46 +107,6 @@ final class StorageModel {
     }
 }
 
-extension AppBoot {
-    /// План 07: до открытия базы — отложенное восстановление; после восстановления уборка сирот не трогает (в снимке
-    /// нет треков новее него); недельный снимок, если пора. Вызывать вне главного потока.
-    nonisolated static func openLibrary(paths: StoragePaths) throws -> (LibraryStore, RestoreOutcome) {
-        let restored = SnapshotStore.applyPendingRestore(paths: paths)
-        let store = try LibraryStore(paths: paths)
-        var afterRestore = false
-        if case .restored = restored {
-            afterRestore = true
-            // Файлы треков новее снимка — в Documents/Recovered: следующая уборка стёрла бы их как сирот.
-            do {
-                let moved = try SnapshotStore.setAsideUnreferencedMusic(store: store)
-                DebugLog.append("restore set-aside files=\(moved)", paths: paths)
-            } catch {
-                DebugLog.append("restore set-aside error=\(String(reflecting: error))", paths: paths)
-            }
-        }
-        // До любой упаковки: недописанные версии, сироты, старый staging (§4.1, Example D).
-        try StartupSweep.run(store: store, removeOrphans: !afterRestore)
-        return (store, restored)
-    }
-
-    /// Запуск один на процесс: экран и фоновая задача перепаковки ждут одну и ту же библиотеку.
-    @MainActor static func startOnce() async -> AppBoot {
-        if let running = BootOnce.task { return await running.value }
-        let task = Task { @MainActor () -> AppBoot in
-            let boot = await AppBoot.start()
-            // Итог восстановления снимка — тостом (и строкой в «Резервных копиях»).
-            if case .ready(let model) = boot, let text = model.storage.launchRestoreText { model.notice.show(text) }
-            return boot
-        }
-        BootOnce.task = task
-        return await task.value
-    }
-}
-
-@MainActor private enum BootOnce {
-    static var task: Task<AppBoot, Never>?
-}
-
 /// Перепаковка в фоне: `BGProcessingTask` «plastinka.repack» (Info.plist `BGTaskSchedulerPermittedIdentifiers`,
 /// `UIBackgroundModes` += processing). Ставится, пока у прогона есть остаток (не после «Остановить»); система сама
 /// решает когда — может отложить надолго.

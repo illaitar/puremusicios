@@ -11,31 +11,6 @@ import Recognizer
 import Settings
 import Sourcing
 
-/// Запуск: библиотека ещё открывается, открылась или нет. Ошибку показываем, а не прячем.
-enum AppBoot {
-    case starting
-    case ready(AppModel)
-    case failed(String)
-
-    /// Открыть базу (миграции) и подмести хвосты прошлых сохранений — вне главного потока: первый кадр их не ждёт.
-    @MainActor static func start() async -> AppBoot {
-        do {
-            let (paths, store, restored) = try await Task.detached(priority: .userInitiated) {
-                let paths = StoragePaths.app()
-                // План 07: отложенное восстановление снимка, уборка, недельный снимок (AppModel+Storage).
-                let (store, restored) = try AppBoot.openLibrary(paths: paths)
-                return (paths, store, restored)
-            }.value
-            #if DEBUG
-            await DemoLibrary.seedIfRequested(store: store)     // `-NDemoLibrary YES`: демо-треки для скриншотов
-            #endif
-            return .ready(AppModel(paths: paths, store: store, restored: restored))
-        } catch {
-            return .failed(ErrorText.describe(error, failed: "Не открылась библиотека"))
-        }
-    }
-}
-
 /// Вкладки корня: нужны, чтобы «Альбом» из «Сейчас играет» переключал на «Поиск».
 enum AppTab: Hashable {
     case home, search, mine, settings
@@ -179,50 +154,11 @@ final class AppModel {
 
     /// `store` уже открыт и подметён (`AppBoot.start`).
     init(paths: StoragePaths, store: LibraryStore, restored: RestoreOutcome = .none) {
-        // План 19: одно хранилище байтов потоков (Caches/Streams) на приложение — плеер, радио, поиск, сохранение.
-        let bytes = ByteStore(paths: paths)
-        let source = YouTubeSource(log: { line in DebugLog.appendAsync(line, paths: paths) }, bytes: bytes)
-        source.watchNetwork()   // ссылки потока привязаны к IP: смена сети сбрасывает их кэш
-        let downloads = DownloadQueue(source: source, store: store, covers: CoverStore(paths: paths), bytes: bytes)
-        // План 06: источники собираются до `self.search` — поиску нужны они, им — настройки.
-        let settings = SettingsStore()
-        let covers = CoverStore(paths: paths)
-        let sources = SourceStack(youtube: source, youtubeQueue: downloads,
-                                  preferences: SourcePreferences(settings, yandex: Self.initialYandexAccess()),
-                                  paths: paths, store: store, covers: covers, yandexToken: { Self.yandexToken() })
+        let services = AppAssembly.makeSources(paths: paths, store: store)
+        let (bytes, source, downloads) = (services.bytes, services.source, services.downloads)
+        let (settings, covers, sources) = (services.settings, services.covers, services.stack)
         let streams = sources.streams
-        let eq = EQController(paths: paths)
-        // Сохранённые треки — свой движок без пауз (план 10b): узел зовёт эквалайзер на каждом куске элемента.
-        // audioMix остаётся для AVQueuePlayer: им играют потоки и сохранённые треки при выключенном «Новом движке».
-        let node = eq.engine.node
-        let processor = EngineProcessor(
-            process: EQNode.process,
-            makeContext: { node.makeContext(itemID: $0, gainDB: $1, peakDB: $2, sampleRate: $3, channels: $4) },
-            freeContext: { node.freeContext($0) })
-        // «Новый движок» в «Настройках» (по умолчанию включён): выключен — сохранённые треки играет AVQueuePlayer, как
-        // до 10b. Стартовое значение — здесь, дальше плеер следует за настройкой (`follow` ниже).
-        let initialNorm = LoudnessNormalization(rawValue: settings[.loudnessNormalization]) ?? .off
-        let player = PlayerEngine(paths: paths, audioMix: eq.audioMixFactory,
-                                  streamAudioMix: EQConstants.streamsUseTap ? eq.audioMixFactory : nil,
-                                  wantsAudioMix: { eq.wantsTap }, savedTracks: .engine(processor),
-                                  useLocalEngine: settings[.localEngine],
-                                  loudnessNormalization: initialNorm)
-        player.follow(useLocalEngine: { settings[.localEngine] })
-        player.follow(loudnessNormalization: {
-            LoudnessNormalization(rawValue: settings[.loudnessNormalization]) ?? .off
-        })
-        // План 19: поток с Opus играет свой движок (эквалайзер, стык без паузы); «Новый движок» выключен — AVPlayer.
-        player.byteStore = bytes
-        // Нужность tap сменилась (вкл/выкл, «Ровный»): на своём движке ничего не пересобирается — эквалайзер
-        // переключается внутри узла; на AVQueuePlayer сохранённый трек пересобирается с той же секунды; поток — никогда:
-        // с tap он доигрывает в обходе, без tap эквалайзер включится со следующего трека.
-        eq.onTapNeedChange = { [weak player, weak eq] _ in
-            guard let player else { return }
-            Task {
-                if case .streamKept(hasMix: false) = await player.reloadAudioMix() { eq?.noteStreamWithoutTap() }
-            }
-        }
-        eq.isPlaying = { [weak player] in player?.isPlaying ?? false }
+        let (player, eq) = AppAssembly.makePlayback(paths: paths, settings: settings, bytes: bytes)
         self.source = source
         self.bytes = bytes
         self.paths = paths
