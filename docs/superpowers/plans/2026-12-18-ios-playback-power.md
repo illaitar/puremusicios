@@ -31,6 +31,18 @@ Package checks on Mac passed 131 Packer tests, 228 Player tests, 47 Analysis and
 
 Scoped Crapper scores were 8.2 for the loudness scan and 7.0 for the transition selector. The resolver and the stream-analysis worker still score 12.0 and 10.1 respectively. Dryer flagged the pre-existing parallel title and identifier accessors in `QueueEntry`. Mutator killed both loudness mutations and both mutations of the background fallback condition.
 
-## Device verification deferred
+## iPhone 15 results
 
-The signed Release candidate built locally with bundle version 33 and the existing bundle identifier. Signature verification succeeded on Mac. The matched iPhone CPU and power runs, confirmation of the reduction for the reported locked-screen scenario, and installation of build 33 await another device session. No device energy result was derived from the Mac benchmark.
+The comparison used signed Release builds from `e3eb15a` (32) and `5634866` (33). Identical temporary profiling hooks repeated the same saved Opus track and suspended download activity. Playback snapshots showed that the track advanced while the screen was locked.
+
+| Saved playback while locked | Build 32 | Build 33 |
+|---|---:|---:|
+| App CPU time in a 60-second Time Profiler window | 0.335 s | 0.324 s |
+| Median app CPU time across the three 20-second segments of that window | 0.071 s | 0.088 s |
+| iOS thermal state | Nominal | Nominal |
+
+Build 33 had 3.3% lower total sampled CPU time and a higher segment median. The segments came from one recording per build. The 20% target and reduced heating during ordinary locked playback remain unconfirmed. The screen brightness export confirmed 0% for the build 33 window. The build 32 recording had to be recovered from raw trace data after transfer and relied on the observed lock interval.
+
+Power Profiler estimated 9.22 battery percentage points per hour for the entire phone in the build 33 window. The recovered build 32 trace retained CPU and thermal samples, with no system power rows. Separate 65-second checks used battery current and voltage with USB disconnected and Instruments stopped. The mean estimates were 1.23 W for build 32 and 1.04 W and 1.64 W for two build 33 checks. The battery gauge repeated readings between updates, and the measurements include the entire phone. The observed energy measurements give no consistent direction.
+
+Only saved playback with downloads stopped was compared on-device. Streaming, simultaneous downloads, the planned independent repeats, and format changes after pause on build 33 were outside this device run. The optimization of download-related CPU work remains supported by the short build 32 trace and the matched Mac packing benchmark above.
