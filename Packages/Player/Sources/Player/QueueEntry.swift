@@ -102,6 +102,38 @@ public struct QueueEntry: Sendable, Equatable {
     public var isStream: Bool {
         if case .stream = content { true } else { false }
     }
+
+    public var supportsBeatAnalysis: Bool {
+        switch content {
+        case .track(let track): !track.isPodcast
+        case .stream(let request): request.youtubeVideoID != nil
+        }
+    }
+
+    /// YouTube videos on either side of the next three eligible transitions, in playback order.
+    public static func videoIDsForBeatTransitions(in queue: [Self], from index: Int, repeatMode: RepeatMode,
+                                                  isEligible: (Self, Self) -> Bool) -> [String] {
+        guard queue.count > 1, queue.indices.contains(index), repeatMode != .one else { return [] }
+        var result: [String] = []
+        var seen: Set<String> = []
+        var previousIndex = index
+        for _ in 0..<3 {
+            let nextIndex = (previousIndex + 1) % queue.count
+            if nextIndex == 0, repeatMode != .all { break }
+            let outgoing = queue[previousIndex]
+            let incoming = queue[nextIndex]
+            previousIndex = nextIndex
+            guard outgoing.supportsBeatAnalysis, incoming.supportsBeatAnalysis,
+                  isEligible(outgoing, incoming) else { continue }
+            for entry in [outgoing, incoming] {
+                if case .stream(let request) = entry.content, let videoID = request.youtubeVideoID,
+                   seen.insert(videoID).inserted {
+                    result.append(videoID)
+                }
+            }
+        }
+        return result
+    }
 }
 
 extension NowPlayingInfo {
