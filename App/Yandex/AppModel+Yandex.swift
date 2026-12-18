@@ -1,3 +1,4 @@
+import Downloader
 import Foundation
 import Library
 import Presentation
@@ -8,19 +9,25 @@ import Sourcing
 extension AppModel {
     /// Очередь создаётся ПОСЛЕ списков: её итог доски идёт следом за их итогом (цепочка `SaveBoard.onFinish`).
     /// Импорт ищет в «Песнях» YouTube Music; строка, сохранённая с другого источника, кладётся по псевдониму.
-    static func makeYandexImport(store: LibraryStore, board: SaveBoard, source: YouTubeSource,
-                                 sources: SourceStack) -> (jobs: DownloadJobs, importer: YandexImport) {
+    static func makeYandexImport(
+        store: LibraryStore, board: SaveBoard, source: YouTubeSource,
+        sources: SourceStack
+    ) -> (jobs: DownloadJobs, importer: YandexImport) {
         // Пауза сети YouTube (бот-проверка): задачи YouTube ждут, остальные источники идут. Спасти задачу YouTube
-        // при паузе может Яндекс или SoundCloud (план 30) — тогда окно её берёт (`SaveRouter.runDuringBlock`).
+        // при паузе могут резервные площадки — тогда окно её берёт (`SaveRouter.runDuringBlock`).
         let block = source.block
         let preferences = sources.preferences
-        let jobs = DownloadJobs(store: store, board: board, youtubeBlockedUntil: { block.blockedUntil },
-                                yandexCanRescue: { preferences.current.isActive(.yandex)
-                                    || preferences.current.isActive(.soundcloud) })
-        let importer = YandexImport(store: store, jobs: jobs, vault: KeychainTokenVault(), services: .live(youtube: source),
-                                    youtubeEnabled: { preferences.current.isEnabled(.youtube) },
-                                    yandexAudio: { preferences.current.isActive(.yandex) },
-                                    libraryKey: { candidate in sources.aliases.target(of: candidate.id) ?? candidate.id })
+        let jobs = DownloadJobs(
+            store: store, board: board, youtubeBlockedUntil: { block.blockedUntil },
+            yandexCanRescue: {
+                let current = preferences.current
+                return SaveRouter.youtubeRescueProviders.contains(where: current.isActive)
+            })
+        let importer = YandexImport(
+            store: store, jobs: jobs, vault: KeychainTokenVault(), services: .live(youtube: source),
+            youtubeEnabled: { preferences.current.isEnabled(.youtube) },
+            yandexAudio: { preferences.current.isActive(.yandex) },
+            libraryKey: { candidate in sources.aliases.target(of: candidate.id) ?? candidate.id })
         return (jobs, importer)
     }
 

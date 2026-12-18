@@ -104,7 +104,7 @@ struct MiniPlayerView: View {
         } else if player.isBuffering {
             // План 19: поток ждёт байт — мягкая пауза, играть продолжит сам.
             Text("Буферизация…").foregroundStyle(.secondary)
-        } else if let caption = player.failureCaption {
+        } else if let caption = player.failure?.caption(for: info?.id) {
             // Ошибка важнее исполнителя: строка та же, места в аксессуаре на третью нет.
             Text(caption).foregroundStyle(.red)
         } else {
@@ -164,14 +164,10 @@ private struct MiniProgressFill: View {
     }
 }
 
-extension PlayerEngine {
-    /// Причина последнего сбоя воспроизведения. Движок пропускает битый трек и играет дальше,
-    /// поэтому, если сломан не текущий трек, называем его.
-    var failureCaption: String? {
-        guard let failure else { return nil }
-        guard failure.trackID != nowPlaying?.id,
-              let title = queue.first(where: { $0.id == failure.trackID })?.title else { return failure.message }
-        // Регистр не трогаем: сообщение может начинаться с имени («YouTube не отвечает…»).
-        return "«\(title)» — \(failure.message)"
+extension PlayerError {
+    /// Другой трек мог завершиться ошибкой до автоматического перехода по очереди.
+    func caption(for currentID: String?) -> String? {
+        guard currentID == nil || currentID == trackID else { return nil }
+        return message
     }
 }

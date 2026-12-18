@@ -30,7 +30,7 @@ public struct SourcePicker: Sendable {
     public func attempts(for display: Candidate, preferences snapshot: SourcePreferences? = nil) async throws -> [SourceOffer] {
         let prefs = snapshot ?? preferences.current
         let known = book.offers(for: display.id)
-        let offers = known ?? [Self.assumed(display)]
+        let offers = known ?? [Self.initialSaveAttempt(display)]
         var usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
         if var manual = manualAttempts(for: display, preferences: prefs) {
             usable = await manual.prepareKnown()
@@ -49,7 +49,9 @@ public struct SourcePicker: Sendable {
         guard let order = prefs.priorityOrder else { return nil }
         var offers = additional
         let supplied = Set(additional.map(\.provider))
-        offers += (book.offers(for: display.id) ?? [Self.assumed(display)]).filter { !supplied.contains($0.provider) }
+        offers += (book.offers(for: display.id) ?? [Self.initialSaveAttempt(display)]).filter {
+            !supplied.contains($0.provider)
+        }
         return SourceAttempts(display: display, offers: offers, sources: sources, preferences: prefs, order: order,
                               use: .file, only: only, deadline: lookupDeadline)
     }
@@ -114,9 +116,21 @@ public struct SourcePicker: Sendable {
             SourceOffer(candidate: candidate, saveQuality: .yandexExpected, streamQuality: .yandexExpected)
         case .soundcloud:
             SourceOffer(candidate: candidate, saveQuality: .soundcloudExpected, streamQuality: .soundcloudExpected)
+        case .zaycev:
+            SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: SourceQuality(codec: .mp3, kbps: 0))
         case .fileImport, .mashup:
             SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: nil)
         }
+    }
+
+    /// Без записи в книге очередь может проверить точный ID при получении ссылки.
+    /// Эта попытка не участвует в подписи «Файл» и не заменяет известное ограничение каталога.
+    private static func initialSaveAttempt(_ candidate: Candidate) -> SourceOffer {
+        let assumed = Self.assumed(candidate)
+        guard candidate.provider == .zaycev else { return assumed }
+        return SourceOffer(
+            candidate: candidate, saveQuality: SourceQuality(codec: .mp3, kbps: 0),
+            streamQuality: assumed.streamQuality)
     }
 
     /// Предложение под видом строки: название, артист, альбом и обложка — как в строке, которую видел пользователь;

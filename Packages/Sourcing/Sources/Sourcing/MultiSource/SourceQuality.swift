@@ -68,6 +68,7 @@ extension Provider {
         case .mashup: 5
         case .yandex: 6
         case .soundcloud: 7
+        case .zaycev: 8
         }
     }
 }

@@ -10,7 +10,7 @@ struct SourcePreferencesTests {
         #expect(unknown.priorityOrder == nil)
         let manual = SourcePreferences(disabledRaw: ["soundcloud"], jamendoClientID: "",
                                        priorityRaw: ["soundcloud", "new", "soundcloud", "archive"])
-        let expected: [Provider] = [.soundcloud, .archive, .youtube, .yandex, .jamendo]
+        let expected: [Provider] = [.soundcloud, .archive, .youtube, .yandex, .jamendo, .zaycev]
         #expect(manual.priorityOrder == expected)
         #expect(!manual.isActive(.soundcloud))
         #expect(manual.setting(.soundcloud, enabled: true).priorityOrder == expected)
@@ -21,6 +21,7 @@ struct SourcePreferencesTests {
         #expect(p.isActive(.youtube) && p.isActive(.archive) && p.isActive(.bandcamp))
         #expect(p.isEnabled(.jamendo))
         #expect(!p.isActive(.jamendo))
+        #expect(p.isActive(.zaycev))
     }
 
     @Test func jamendoKeyIsTrimmed() {

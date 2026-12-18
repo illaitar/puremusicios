@@ -60,20 +60,12 @@ struct SourceStack {
                     })),
             ArchiveSource(),
             JamendoSource(clientID: { box.current.jamendoKey }),
+            ZaycevSource(),
         ]
         let picker = SourcePicker(sources: sources, preferences: box, book: book)
         let router = StreamRouter(sources: sources, preferences: box, book: book)
         let aliases = SourceAliases(
             file: paths.applicationSupport.appending(path: "source-aliases.json"))
-        var queues: [Provider: DownloadQueue] = [.youtube: youtubeQueue]
-        for source in sources where queues[source.provider] == nil {
-            // Яндекс — по одному (бережно к аккаунту): «Скачать альбом» и окно очереди загрузок ждут в ней.
-            queues[source.provider] = DownloadQueue(
-                source: source, store: store, covers: covers,
-                maxConcurrent: source.provider == .yandex
-                    ? 1
-                    : DownloadQueue.defaultMaxConcurrent)
-        }
         self.youtube = youtube
         self.preferences = box
         self.book = book
@@ -89,9 +81,25 @@ struct SourceStack {
         self.router = router
         self.streams = StreamRoutes(router: router, youtube: youtube)
         self.saver = SaveRouter(
-            queues: queues, picker: picker, aliases: aliases, store: store,
+            queues: Self.downloadQueues(
+                for: sources, youtube: youtubeQueue, store: store, covers: covers),
+            picker: picker, aliases: aliases, store: store,
             youtubeBlocked: { [block = youtube.block] in block.isBlocked })
         self.yandexEvents = yandexEvents
+    }
+
+    private static func downloadQueues(
+        for sources: [any OfferSource], youtube: DownloadQueue, store: LibraryStore,
+        covers: CoverStore
+    ) -> [Provider: DownloadQueue] {
+        var queues: [Provider: DownloadQueue] = [.youtube: youtube]
+        for source in sources where queues[source.provider] == nil {
+            // «Скачать альбом» и окно очереди используют одну последовательную очередь Яндекса.
+            queues[source.provider] = DownloadQueue(
+                source: source, store: store, covers: covers,
+                maxConcurrent: source.provider == .yandex ? 1 : DownloadQueue.defaultMaxConcurrent)
+        }
+        return queues
     }
 
     /// Источники для переключателей, по порядку.

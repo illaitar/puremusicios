@@ -12,6 +12,13 @@ import Testing
 
 @MainActor
 struct WaveSourcePriorityTests {
+    @Test func aSkippedRecommendationDoesNotLeaveAnErrorOnTheNextTrack() {
+        let error = PlayerError.streamUnavailable(id: "youtube:previous", reason: "YouTube недоступен")
+        #expect(error.caption(for: "youtube:next") == nil)
+        #expect(error.caption(for: "youtube:previous") == error.message)
+        #expect(error.caption(for: nil) == error.message)
+    }
+
     @Test func firstAndRefilledRecommendationsUseTheCurrentSourceOrder() async throws {
         let station = makeStation()
         let first = try recommendations(await station.start(Self.seed))

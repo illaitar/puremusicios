@@ -27,6 +27,7 @@ extension SourcePreferences {
 
 /// «Источники»: приоритет, переключатели площадок, «Видео YouTube» и ключ Jamendo.
 struct SourcesSection: View {
+    let openZaycevAccount: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(SettingsStore.self) private var settings
     @State private var keyDraft = ""
@@ -59,6 +60,7 @@ struct SourcesSection: View {
                 }
             }
             .disabled(!preferences.isEnabled(.youtube))
+            Button("Аккаунт Zaycev.net", action: openZaycevAccount)
             TextField("client_id Jamendo", text: $keyDraft)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -121,6 +123,10 @@ struct SourcesSection: View {
         if provider == .soundcloud {
             return app.sources.status.note(for: .soundcloud)
                 ?? "полные версии треков, AAC 160"
+        }
+        if provider == .zaycev {
+            return app.sources.status.note(for: .zaycev)
+                ?? "прослушивание и доступные загрузки без входа"
         }
         if !preferences.isActive(provider) { return "нужен client_id — ниже" }
         return app.sources.status.note(for: provider)

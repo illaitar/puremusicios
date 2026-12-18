@@ -4,6 +4,8 @@ import SwiftUI
 /// и одна строка ниже. Настройки секции читает и пишет `@Environment(SettingsStore.self)`; свои ключи она объявляет
 /// у себя (`extension SettingsKey where Value == …`).
 struct SettingsView: View {
+    @State private var showsZaycevAccount = false
+
     var body: some View {
         NavigationStack {
             List {
@@ -14,7 +16,7 @@ struct SettingsView: View {
                 QualitySection()
                 PodcastsSection()
                 BackupsSection()
-                SourcesSection()
+                SourcesSection { showsZaycevAccount = true }
                 CoversSection()
                 ExperimentsSection()
                 YandexSection()
@@ -22,6 +24,7 @@ struct SettingsView: View {
                 AboutSection()
             }
             .navigationTitle("Настройки")
+            .sheet(isPresented: $showsZaycevAccount) { ZaycevAccountSheet() }
         }
     }
 }

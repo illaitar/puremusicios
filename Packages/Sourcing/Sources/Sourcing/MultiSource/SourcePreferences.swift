@@ -5,7 +5,7 @@ import Core
 /// Какие источники включены (Настройки → «Источники»). В приложении это ключи SettingsStore
 /// `sources.disabled` (rawValue выключенных и `youtubeVideos` — выключенные «Видео YouTube») и `sources.jamendoClientID`.
 public struct SourcePreferences: Equatable, Sendable {
-    public static let defaultPriority: [Provider] = [.youtube, .yandex, .soundcloud, .archive, .jamendo]
+    public static let defaultPriority: [Provider] = [.youtube, .yandex, .soundcloud, .archive, .jamendo, .zaycev]
     /// Имя «Видео YouTube» в `sources.disabled`. Это не `Provider`: видео идут тем же YouTube (задача 6б).
     public static let videosRaw = "youtubeVideos"
 

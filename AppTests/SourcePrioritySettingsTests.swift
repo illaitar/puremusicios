@@ -18,7 +18,7 @@ struct SourcePrioritySettingsTests {
         settings[.disabledSources] = [Provider.soundcloud.rawValue]
 
         let reopened = SettingsStore(defaults: try #require(UserDefaults(suiteName: name)))
-        #expect(SourcePreferences(reopened, yandex: .ready).priorityOrder == order)
+        #expect(SourcePreferences(reopened, yandex: .ready).priorityOrder == order + [.zaycev])
         #expect(!SourcePreferences(reopened, yandex: .ready).isActive(.soundcloud))
         reopened[.disabledSources] = []
         #expect(SourcePreferences(reopened, yandex: .ready).priorityOrder?.first == .soundcloud)
