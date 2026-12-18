@@ -37,3 +37,9 @@ Start work on source code and tests only after the user explicitly approves this
 - `changesTrackFormatAfterPause` rendered stereo 48 kHz, switched to mono 44.1 kHz after a pause, and switched back to stereo after another pause.
 - `formatChangeReconnectsAtJoin` advanced to the next track at a different sample rate and played it to completion.
 - `pauseSeekResumeKeepPosition` and `changingSpeedKeepsPosition` verified resume and speed changes with playback position preserved.
+
+## Follow-up verification on iPhone
+
+On 2026-12-18, after device verification was authorized, signed build 32 and installed it over build 31 on an iPhone 15 under the same bundle identifier. Confirmed the version with CoreDevice and opened the app through iPhone Mirroring. The library still showed 262 liked tracks.
+
+The user performed two manual switches to another saved track after pausing and reported successful playback without a crash. A device snapshot confirmed the new engine was enabled and the listening journal recorded playback of saved tracks after it was enabled. The crash report list was unchanged from before the update.
