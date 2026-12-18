@@ -13,19 +13,19 @@ import UIKit
 /// «plastinka.downloads», следующее открытие).
 extension AppModel {
     /// Создаётся ПОСЛЕ очереди загрузок: итог доски — спискам, очереди, потом фону (снять закрепление).
-    /// Обновление ссылки после 403/410 — заново, мимо кэша ссылок (там может лежать та же истёкшая).
+    /// Обновление ссылки после 403/410 — заново, мимо кэша ссылок. Фоновая передача использует быстрый путь.
     static func makeBackgroundDownloads(store: LibraryStore, board: SaveBoard, jobs: DownloadJobs, bytes: ByteStore,
                                         source: YouTubeSource) -> BackgroundHandoff {
         let session = DownloadsBackground.session
         let fetcher = BackgroundFetcher(store: bytes, transport: session, refresh: { _, key in
             source.forgetStream(providerID: key.videoID)
-            guard let fresh = try await source.resolve(providerID: key.videoID).bytes else { throw ByteFetchError.noLink }
+            guard let fresh = try await source.backgroundBytes(providerID: key.videoID) else { throw ByteFetchError.noLink }
             return fresh
         })
         let handoff = BackgroundHandoff(store: store, board: board, jobs: jobs, fetcher: fetcher,
                                         live: { bytes.live(videoID: $0) },
                                         resolve: { candidate in
-                                            try await source.resolve(providerID: candidate.providerID).bytes
+                                            try await source.backgroundBytes(providerID: candidate.providerID)
                                         })
         // Сессия — после того, как итоги кусков есть кому показать и упаковать: события прошлого запуска приходят сразу.
         session.attach(fetcher)

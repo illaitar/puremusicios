@@ -46,6 +46,15 @@ public struct YouTubeSource: MusicSource, SuggestionSource, StreamingSource, Alb
     /// Для сохранения; путь (cache/visionos/youtubekit) и причина фолбэка — в самом ResolvedStream, для журнала
     /// загрузок. Ссылка из кэша сначала проверяется по хвосту: в кэше бывают непроверенные ссылки пре-резолва.
     public func resolve(providerID: String) async throws -> ResolvedStream {
+        try await resolve(providerID: providerID, allowYouTubeKit: true)
+    }
+
+    /// Подготовка фоновой передачи использует кэш и быстрый путь. Сложные случаи остаются обычной очереди.
+    public func backgroundBytes(providerID: String) async throws -> ByteSource? {
+        try await resolve(providerID: providerID, allowYouTubeKit: false).bytes
+    }
+
+    private func resolve(providerID: String, allowYouTubeKit: Bool) async throws -> ResolvedStream {
         if let urls = cache.urls(for: providerID), var stream = YouTubeStreamPicker.pick(from: urls, videoID: providerID) {
             var fresh = true
             if let probe = resolver.probe {
@@ -61,7 +70,7 @@ public struct YouTubeSource: MusicSource, SuggestionSource, StreamingSource, Alb
         let started = ContinuousClock.now
         let resolution: YouTubeResolver.Resolution<ResolvedStream>
         do {
-            resolution = try await resolver.saveStream(videoID: providerID, trace: trace)
+            resolution = try await resolver.saveStream(videoID: providerID, trace: trace, allowYouTubeKit: allowYouTubeKit)
         } catch {
             if !(error is CancellationError) {
                 log?(ResolveLog.failed(candidateID: "\(provider.rawValue):\(providerID)", elapsed: .now - started, error: error,
