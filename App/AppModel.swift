@@ -214,6 +214,10 @@ final class AppModel {
                                       sources: sources)
         self.daily = Self.makeDaily(store: store, source: source, sources: sources)
         self.prefetch = Self.makePrefetch(bytes: bytes, source: source, search: sources.search, paths: paths)
+        connectAppServices()
+    }
+
+    private func connectAppServices() {
         observeLibrary()
         prefetchNowPlayingCover()
         clearStreamErrorsOnNewQuery()
