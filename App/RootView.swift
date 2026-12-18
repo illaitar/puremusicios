@@ -9,10 +9,26 @@ struct RootView: View {
         @Bindable var navigation = app.navigation
         let eq = app.eq
         TabView(selection: $navigation.tab) {
-            Tab(value: AppTab.home) { HomeView() } label: { TabIcon("Главная", systemImage: "house") }
-            Tab(value: AppTab.search) { SearchView() } label: { TabIcon("Поиск", systemImage: "magnifyingglass") }
-            Tab(value: AppTab.mine) { MineView() } label: { TabIcon("Моё", systemImage: "music.note.list") }
-            Tab(value: AppTab.settings) { SettingsView() } label: { TabIcon("Настройки", systemImage: "gearshape") }
+            Tab(value: AppTab.home) {
+                HomeView()
+            } label: {
+                TabIcon("Главная", systemImage: "house")
+            }
+            Tab(value: AppTab.search) {
+                SearchView()
+            } label: {
+                TabIcon("Поиск", systemImage: "magnifyingglass")
+            }
+            Tab(value: AppTab.mine) {
+                MineView()
+            } label: {
+                TabIcon("Моё", systemImage: "music.note.list")
+            }
+            Tab(value: AppTab.settings) {
+                SettingsView()
+            } label: {
+                TabIcon("Настройки", systemImage: "gearshape")
+            }
         }
         .tabViewBottomAccessory {
             MiniPlayerView { app.navigation.showsNowPlaying = true }
@@ -21,7 +37,11 @@ struct RootView: View {
             NowPlayingView()
         }
         // Экран EQ из тоста («Настроить»), когда «Сейчас играет» закрыт; при открытом — его покажет NowPlayingView.
-        .sheet(isPresented: Binding(get: { eq.showsScreen && !app.navigation.showsNowPlaying }, set: { eq.showsScreen = $0 })) {
+        .sheet(
+            isPresented: Binding(
+                get: { eq.showsScreen && !app.navigation.showsNowPlaying },
+                set: { eq.showsScreen = $0 })
+        ) {
             NavigationStack { EQScreen() }
         }
         .overlay(alignment: .top) {
@@ -42,9 +62,12 @@ struct RootView: View {
             app.importFiles([url])
         }
         // Итог импорта одной строкой.
-        .alert(app.importer.summary ?? "", isPresented: Binding(
-            get: { app.importer.summary != nil },
-            set: { if !$0 { app.importer.clearSummary() } })) {
+        .alert(
+            app.importer.summary ?? "",
+            isPresented: Binding(
+                get: { app.importer.summary != nil },
+                set: { if !$0 { app.importer.clearSummary() } })
+        ) {
             Button("OK", role: .cancel) {}
         }
     }

@@ -36,8 +36,10 @@ extension AppModel {
     static let prefetchFeedDelay: Duration = .seconds(20)
 
     /// Предзагрузка приложения: хранилище байтов, ссылки через кэш YouTube, список скачанного — рядом с кэшем.
-    static func makePrefetch(bytes: ByteStore, source: YouTubeSource, search: MultiSourceSearch,
-                             paths: StoragePaths) -> StreamPrefetch {
+    static func makePrefetch(
+        bytes: ByteStore, source: YouTubeSource, search: MultiSourceSearch,
+        paths: StoragePaths
+    ) -> StreamPrefetch {
         let links = PrefetchLinks(
             resolve: { request in
                 guard let videoID = youtubeVideoID(request.id) else { return nil }
@@ -46,13 +48,18 @@ extension AppModel {
                 return source.cachedStream(providerID: videoID).map(StreamLink.init(cached:))
             },
             cached: { request in
-                youtubeVideoID(request.id).flatMap { source.cachedStream(providerID: $0) }.map(StreamLink.init(cached:))
+                youtubeVideoID(request.id).flatMap { source.cachedStream(providerID: $0) }.map(
+                    StreamLink.init(cached:))
             },
             forget: { request in
-                if let videoID = youtubeVideoID(request.id) { source.forgetStream(providerID: videoID) }
+                if let videoID = youtubeVideoID(request.id) {
+                    source.forgetStream(providerID: videoID)
+                }
             })
-        return StreamPrefetch(store: bytes, links: links, ledgerURL: paths.caches.appending(path: "prefetch-ledger.json"),
-                              held: { source.block.isBlocked })
+        return StreamPrefetch(
+            store: bytes, links: links,
+            ledgerURL: paths.caches.appending(path: "prefetch-ledger.json"),
+            held: { source.block.isBlocked })
     }
 
     /// Условия и полосы. После `connectQueueStreams` и `connectDaily`.
@@ -67,18 +74,21 @@ extension AppModel {
         // Условия: сеть, энергия, экран; пользователь качает сам или стартует звук — не мешать.
         Task {
             for await conditions in Observations({
-                PrefetchConditions(network: environment.network, lowPower: environment.lowPower,
-                                   active: environment.active,
-                                   busy: !board.active.isEmpty || jobs.counts.active > 0 || player.isLoadingStream
-                                       || listening.pending != nil,
-                                   keepsBytes: settings[.localEngine])
+                PrefetchConditions(
+                    network: environment.network, lowPower: environment.lowPower,
+                    active: environment.active,
+                    busy: !board.active.isEmpty || jobs.counts.active > 0 || player.isLoadingStream
+                        || listening.pending != nil,
+                    keepsBytes: settings[.localEngine])
             }) {
                 prefetch.conditions = conditions
             }
         }
         // 2. Очередь: потоки после текущего.
         Task {
-            for await window in Observations({ StreamPrefetch.window(queue: player.queue, after: player.currentIndex) }) {
+            for await window in Observations({
+                StreamPrefetch.window(queue: player.queue, after: player.currentIndex)
+            }) {
                 prefetch.update(.queue, window)
             }
         }
@@ -111,7 +121,10 @@ extension AppModel {
             try? await Task.sleep(for: Self.prefetchFeedDelay * 2)
             var last: [String]?
             for await (ids, allowed) in Observations({ [weak self] () -> ([String], Bool) in
-                (self?.follows.shelf.prefix(Self.prefetchReleases).map(\.browseID) ?? [], environment.allowsNetwork)
+                (
+                    self?.follows.shelf.prefix(Self.prefetchReleases).map(\.browseID) ?? [],
+                    environment.allowsNetwork
+                )
             }) {
                 guard let self else { return }
                 guard allowed, ids != last else { continue }
@@ -126,16 +139,19 @@ extension AppModel {
     /// Страница сверху стека текущей вкладки (или открытый «Плейлист дня»): её нескачанные строки по порядку.
     var focusPrefetch: [StreamRequest] {
         var candidates: [Candidate] = []
-        let top: Route? = switch navigation.tab {
-        case .search: navigation.searchPath.last
-        case .mine: navigation.minePath.last
-        case .home, .settings: nil
-        }
+        let top: Route? =
+            switch navigation.tab {
+            case .search: navigation.searchPath.last
+            case .mine: navigation.minePath.last
+            case .home, .settings: nil
+            }
         switch top?.screen {
         case .artist(let model):
             candidates = model.page?.topTracks ?? []
         case .album(let model), .libraryAlbum(_, let model):
-            if case .loaded(let details) = model.state { candidates = details.tracks.compactMap(\.candidate) }
+            if case .loaded(let details) = model.state {
+                candidates = details.tracks.compactMap(\.candidate)
+            }
         case .mine, .playlist, nil:
             break
         }
@@ -149,8 +165,10 @@ extension AppModel {
             guard case .stream(let stream) = recent.item else { return nil }
             return JournalCandidates.candidate(for: stream)
         }
-        return (dailyStreams + recent.prefix(Self.prefetchRecent)).filter { $0.provider == .youtube && !isSaved($0) }
-            .map(StreamRequest.init)
+        return (dailyStreams + recent.prefix(Self.prefetchRecent)).filter {
+            $0.provider == .youtube && !isSaved($0)
+        }
+        .map(StreamRequest.init)
     }
 
     /// Новое «Плейлиста дня» — строки по порядку (уже скачанное играет файлом и в предзагрузке не нуждается).
@@ -170,8 +188,10 @@ extension AppModel {
         var lists: [[Candidate]] = []
         for name in names {
             guard let page = await prefetchArtistPage(name) else { continue }
-            lists.append(Array(page.topTracks.filter { $0.provider == .youtube && !isSaved($0) }
-                .prefix(Self.prefetchArtistTracks)))
+            lists.append(
+                Array(
+                    page.topTracks.filter { $0.provider == .youtube && !isSaved($0) }
+                        .prefix(Self.prefetchArtistTracks)))
         }
         var out: [StreamRequest] = []
         for rank in 0..<Self.prefetchArtistTracks {
@@ -185,8 +205,10 @@ extension AppModel {
         var out: [StreamRequest] = []
         for browseID in browseIDs {
             guard let album = await prefetchAlbum(browseID) else { continue }
-            out += album.tracks.compactMap(\.candidate).filter { $0.provider == .youtube && !isSaved($0) }
-                .prefix(Self.prefetchReleaseTracks).map(StreamRequest.init)
+            out += album.tracks.compactMap(\.candidate).filter {
+                $0.provider == .youtube && !isSaved($0)
+            }
+            .prefix(Self.prefetchReleaseTracks).map(StreamRequest.init)
         }
         return out
     }
@@ -202,14 +224,19 @@ extension AppModel {
         do {
             var browseID = known
             if browseID == nil {
-                guard let found = try await pacer.run({ try await source.findArtist(name: name) }), let found else {
+                guard let found = try await pacer.run({ try await source.findArtist(name: name) }),
+                    let found
+                else {
                     return nil
                 }
                 browseID = found.browseID
             }
             guard let browseID else { return nil }
             // Канал с «Ещё» альбомов — до трёх запросов: столько и считаем.
-            guard let page = try await pacer.run(cost: 3, { try await source.artist(browseID: browseID) }) else {
+            guard
+                let page = try await pacer.run(
+                    cost: 3, { try await source.artist(browseID: browseID) })
+            else {
                 return nil
             }
             prefetchPages.keep(artist: page, for: name)
@@ -225,7 +252,11 @@ extension AppModel {
     private func prefetchAlbum(_ browseID: String) async -> AlbumDetails? {
         if let album = prefetchPages.album(browseID) { return album }
         let source = self.source
-        guard let album = try? await prefetch.pacer.run({ try await source.albumPage(browseID: browseID) }) else {
+        guard
+            let album = try? await prefetch.pacer.run({
+                try await source.albumPage(browseID: browseID)
+            })
+        else {
             return nil
         }
         prefetchPages.keep(album: album, for: browseID)
@@ -253,9 +284,11 @@ final class PrefetchPages {
     func keep(album: AlbumDetails, for browseID: String) { albums[browseID] = (album, Date()) }
 }
 
-private extension StreamLink {
+extension StreamLink {
     /// Ссылка из кэша YouTube — тем же видом, что отдаёт очереди `connectQueueStreams`.
-    init(cached stream: PlayableStream) {
-        self.init(url: stream.url, durationSeconds: stream.durationSeconds, fromCache: true, bytes: stream.bytes)
+    fileprivate init(cached stream: PlayableStream) {
+        self.init(
+            url: stream.url, durationSeconds: stream.durationSeconds, fromCache: true,
+            bytes: stream.bytes)
     }
 }

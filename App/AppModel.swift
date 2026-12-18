@@ -1,10 +1,10 @@
 import AnalysisStore
-import Foundation
-import Observation
 import Core
 import Downloader
 import Equalizer
+import Foundation
 import Library
+import Observation
 import Player
 import Presentation
 import Recognizer
@@ -59,7 +59,7 @@ final class AppModel {
     let radio: RadioStation
     /// Места очереди, поставленные радио: метка «радио» на «Сейчас играет».
     var radioSlots: Set<UUID> = [] {
-        didSet { player.refreshTransitions() }    // план 12: входящий радио — в области переходов
+        didSet { player.refreshTransitions() }  // план 12: входящий радио — в области переходов
     }
     /// Места очереди «Моей волны по коллекции» (AppModel+Collection): кнопка «Моё» знает, что играет она.
     var collectionWaveSlots: Set<UUID> = []
@@ -144,8 +144,9 @@ final class AppModel {
         self.eq = eq
         // Ссылки YouTube открывает сам YouTubeSource; поиск и пре-резолв — единые (только строки YouTube);
         // видео — своей группой под песнями (задача 6б).
-        let search = SearchModel(source: sources.search, suggester: sources.suggestions, links: source,
-                                 prefetcher: sources.search, videos: sources.videos)
+        let search = SearchModel(
+            source: sources.search, suggester: sources.suggestions, links: source,
+            prefetcher: sources.search, videos: sources.videos)
         self.search = search
         self.covers = CoverCache(paths: paths)
         self.settings = settings
@@ -160,11 +161,13 @@ final class AppModel {
             forget: { candidate in streams.forget(candidate) },
             play: { candidate, stream in
                 // Длительность — dur из ссылки (точная: по ней поток и кончается), иначе из поиска.
-                let item = StreamItem(id: candidate.id, title: candidate.title, artist: candidate.artist,
-                                      album: candidate.album,
-                                      durationSeconds: stream.durationSeconds ?? candidate.durationSeconds.map(Double.init),
-                                      durationIsExact: stream.durationSeconds != nil,
-                                      url: stream.url, artworkURL: candidate.thumbnailURL, bytes: stream.bytes)
+                let item = StreamItem(
+                    id: candidate.id, title: candidate.title, artist: candidate.artist,
+                    album: candidate.album,
+                    durationSeconds: stream.durationSeconds
+                        ?? candidate.durationSeconds.map(Double.init),
+                    durationIsExact: stream.durationSeconds != nil,
+                    url: stream.url, artworkURL: candidate.thumbnailURL, bytes: stream.bytes)
                 await player.playStream(item)
                 return player.failure?.trackID != candidate.id
             },
@@ -173,7 +176,8 @@ final class AppModel {
             // нужна ссылка 140, строка идёт обычным путём.
             stored: { candidate in
                 guard candidate.provider == .youtube, player.useLocalEngine,
-                      bytes.complete(videoID: candidate.providerID) != nil else { return nil }
+                    bytes.complete(videoID: candidate.providerID) != nil
+                else { return nil }
                 return {
                     _ = await player.play([.stream(StreamRequest(candidate))], startAt: 0)
                     return player.failure?.trackID != candidate.id
@@ -182,38 +186,50 @@ final class AppModel {
         self.sources = sources
         self.importer = ImportModel(importer: ImportQueue(store: store, covers: covers))
         // План 16: ожидающие треки качает та же доска; строка, сохранённая с другого источника, — по псевдониму.
-        self.lists = LibraryLists(store: store, board: board,
-                                  libraryKey: { candidate in sources.aliases.target(of: candidate.id) ?? candidate.id })
+        self.lists = LibraryLists(
+            store: store, board: board,
+            libraryKey: { candidate in sources.aliases.target(of: candidate.id) ?? candidate.id })
         // План 13: тексты из LRCLIB; запросы — без cookie, User-Agent «Plastinka».
         self.lyrics = LyricsBoard(sources: .live(lrclib: LRCLIB(), store: store))
-        self.recognition = RecognitionBoard(dependencies: Self.recognitionDependencies(store: store, covers: covers))
+        self.recognition = RecognitionBoard(
+            dependencies: Self.recognitionDependencies(store: store, covers: covers))
         // План 14: волна YouTube Music; «Продолжать похожим» — из «Настроек», YouTube выключен — честная причина.
         let preferences = sources.preferences
-        self.radio = RadioStation(source: source, continueSimilar: { settings[.continueSimilar] },
-                                  youtubeEnabled: { preferences.current.isEnabled(.youtube) })
+        self.radio = RadioStation(
+            source: source, continueSimilar: { settings[.continueSimilar] },
+            youtubeEnabled: { preferences.current.isEnabled(.youtube) })
         // План 03: журнал пишет своя очередь вне главного потока; сбой записи — в лог отладки.
-        let writer = JournalWriter(store: store, log: { line in DebugLog.appendAsync(line, paths: paths) })
+        let writer = JournalWriter(
+            store: store, log: { line in DebugLog.appendAsync(line, paths: paths) })
         self.journal = ListeningJournal(write: { writer.send($0) })
         // План 09: после списков — итог доски идёт сначала им, потом очереди.
-        let migration = Self.makeYandexImport(store: store, board: board, source: source, sources: sources)
+        let migration = Self.makeYandexImport(
+            store: store, board: board, source: source, sources: sources)
         self.downloadJobs = migration.jobs
         self.yandex = migration.importer
-        self.backgroundDownloads = Self.makeBackgroundDownloads(store: store, board: board, jobs: migration.jobs,
-                                                                bytes: bytes, source: source)
+        self.backgroundDownloads = Self.makeBackgroundDownloads(
+            store: store, board: board, jobs: migration.jobs,
+            bytes: bytes, source: source)
         let analysisService = AnalysisService(store: store)
         self.analysis = AnalysisBackfillRunner(service: analysisService)
         // План 12: кэш анализов переходов; новое в нём — переходы следующих пересчитываются.
         self.transitions = TransitionLibrary(
             service: analysisService,
-            scratchDirectory: FileManager.default.temporaryDirectory.appending(path: "stream-analysis"),
+            scratchDirectory: FileManager.default.temporaryDirectory.appending(
+                path: "stream-analysis"),
             changed: { Task { @MainActor in player.refreshTransitions() } })
-        self.mashups = MashupsModel(store: store, player: player, analysis: analysisService, settings: settings)
-        self.storage = StorageModel(paths: paths, store: store, player: player, settings: settings, restored: restored)
-        self.follows = Self.makeFollows(store: store, source: source, paths: paths, popularity: artistPopularity)
-        self.shazam = Self.makeShazam(store: store, player: player, eq: eq, listening: listening, source: source,
-                                      sources: sources)
+        self.mashups = MashupsModel(
+            store: store, player: player, analysis: analysisService, settings: settings)
+        self.storage = StorageModel(
+            paths: paths, store: store, player: player, settings: settings, restored: restored)
+        self.follows = Self.makeFollows(
+            store: store, source: source, paths: paths, popularity: artistPopularity)
+        self.shazam = Self.makeShazam(
+            store: store, player: player, eq: eq, listening: listening, source: source,
+            sources: sources)
         self.daily = Self.makeDaily(store: store, source: source, sources: sources)
-        self.prefetch = Self.makePrefetch(bytes: bytes, source: source, search: sources.search, paths: paths)
+        self.prefetch = Self.makePrefetch(
+            bytes: bytes, source: source, search: sources.search, paths: paths)
         connectAppServices()
     }
 
@@ -222,16 +238,16 @@ final class AppModel {
         prefetchNowPlayingCover()
         clearStreamErrorsOnNewQuery()
         observeSourceSettings()
-        connectYandexAudio()        // план 29
+        connectYandexAudio()  // план 29
         connectQueueStreams()
         connectRadio()
-        connectTransitions()        // план 12
+        connectTransitions()  // план 12
         connectBackgroundGrace()
         connectJournal()
         connectRecognition()
-        connectStats()              // план 21: после распознавания — его onSaved первым
-        connectPodcasts()           // план 26: продолжение, скорость, состояния подкастов
-        connectSession()            // перезапуск: последний трек на паузе (после подкастов — их продолжение)
+        connectStats()  // план 21: после распознавания — его onSaved первым
+        connectPodcasts()  // план 26: продолжение, скорость, состояния подкастов
+        connectSession()  // перезапуск: последний трек на паузе (после подкастов — их продолжение)
         let lists = self.lists
         lists.observe()
         // Ожидающие, оборвавшиеся вместе с приложением, — снова на скачивание (решение 3).
@@ -239,10 +255,10 @@ final class AppModel {
         startDownloadJobs()
         connectBackgroundDownloads()
         startFollowChecks()
-        connectDaily()              // план 22
-        connectPrefetch()           // 2026-12-08: очередь, Главная, исполнители, открытая страница
-        connectAudioSwaps()         // «Скачать из другого источника…»: плеер переходит на новый файл до удаления старого
-        connectSquareCovers()       // старые обложки-кадры — в квадрат (разово, в фоне)
+        connectDaily()  // план 22
+        connectPrefetch()  // 2026-12-08: очередь, Главная, исполнители, открытая страница
+        connectAudioSwaps()  // «Скачать из другого источника…»: плеер переходит на новый файл до удаления старого
+        connectSquareCovers()  // старые обложки-кадры — в квадрат (разово, в фоне)
     }
 
     /// Удалить трек: сначала из очереди плеера (играл он — следующий, иначе стоп), потом из библиотеки — вне главного потока.
@@ -262,7 +278,9 @@ final class AppModel {
         Task {
             await player.remove(trackID: trackID)
             do {
-                try await Task.detached(priority: .userInitiated) { try store.deleteTrack(id: trackID) }.value
+                try await Task.detached(priority: .userInitiated) {
+                    try store.deleteTrack(id: trackID)
+                }.value
             } catch LibraryError.trackNotFound {
                 deleteError = "Этого трека уже нет в библиотеке"
             } catch {
@@ -278,7 +296,8 @@ final class AppModel {
     /// «Информация» трека: всё из библиотеки, без сети.
     func trackDetails(id: String) async throws -> TrackDetails? {
         let store = self.store
-        return try await Task.detached(priority: .userInitiated) { try store.trackDetails(id: id) }.value
+        return try await Task.detached(priority: .userInitiated) { try store.trackDetails(id: id) }
+            .value
     }
 
     /// Ключ библиотеки для строки: свой или тот, под которым её сохранили с другого источника.
@@ -288,14 +307,17 @@ final class AppModel {
 
     /// Долгое нажатие на строке поиска: откуда сохранится и откуда играет (без сети).
     func sourceLines(for candidate: Candidate) -> [String] {
-        Formatting.sourceLines(save: sources.picker.knownBest(for: candidate),
-                               stream: sources.router.choices(for: candidate).first)
+        Formatting.sourceLines(
+            save: sources.picker.knownBest(for: candidate),
+            stream: sources.router.choices(for: candidate).first)
     }
 
     /// «Источник: …» для «⋯» плеера: у трека библиотеки — откуда он сохранён, у потока — чей поток играет.
     func sourceLine(for info: NowPlayingInfo, track: LibraryTrack?) -> String? {
         if info.isStream {
-            guard let candidate = playingStreamCandidate, let provider = sources.streams.provider(of: candidate.id) else {
+            guard let candidate = playingStreamCandidate,
+                let provider = sources.streams.provider(of: candidate.id)
+            else {
                 return nil
             }
             return Formatting.sourceLine(provider: provider, isStream: true)
@@ -315,11 +337,12 @@ final class AppModel {
         let player = self.player
         let covers = self.covers
         Task {
-            for await artwork in Observations({ player.nowPlaying.flatMap { Artwork($0.artwork) } }) {
+            for await artwork in Observations({ player.nowPlaying.flatMap { Artwork($0.artwork) } })
+            {
                 covers.pin(artwork)
                 guard let artwork else { continue }
                 await covers.load(artwork, variant: .thumbnail)
-                await covers.loadTint(artwork)          // сцена «Сейчас играет» и карточка «Моя волна»
+                await covers.loadTint(artwork)  // сцена «Сейчас играет» и карточка «Моя волна»
             }
         }
     }
@@ -343,7 +366,9 @@ final class AppModel {
         let box = sources.preferences
         let search = self.search
         Task {
-            for await preferences in Observations({ SourcePreferences(settings, yandex: yandex.audioAccess) }) {
+            for await preferences in Observations({
+                SourcePreferences(settings, yandex: yandex.audioAccess)
+            }) {
                 guard preferences != box.current else { continue }
                 box.set(preferences)
                 await search.submit()
@@ -352,17 +377,18 @@ final class AppModel {
     }
 
     #if DEBUG
-    @ObservationIgnored private var debugAutoplayDone = false
+        @ObservationIgnored private var debugAutoplayDone = false
     #endif
 
     /// Только Debug: аргумент запуска `-autoplayFirst` играет «Моё» с первого трека, как только библиотека загрузилась.
     /// Нужен, чтобы проверять мини-плеер в симуляторе без нажатий: `xcrun simctl launch <udid> <bundle> -autoplayFirst`.
     func debugAutoplayIfAsked() {
         #if DEBUG
-        guard !debugAutoplayDone, !tracks.isEmpty,
-              ProcessInfo.processInfo.arguments.contains("-autoplayFirst") else { return }
-        debugAutoplayDone = true
-        play(tracks, startAt: 0)
+            guard !debugAutoplayDone, !tracks.isEmpty,
+                ProcessInfo.processInfo.arguments.contains("-autoplayFirst")
+            else { return }
+            debugAutoplayDone = true
+            play(tracks, startAt: 0)
         #endif
     }
 }
