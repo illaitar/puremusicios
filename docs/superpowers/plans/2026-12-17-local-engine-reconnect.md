@@ -20,5 +20,12 @@ Start work on source code and tests only after the user explicitly approves this
 - [x] Receive explicit user approval before changing source code or tests. Approved on 2026-12-18 with Mac-only verification.
 - [x] Add a Swift Testing regression in Packages/Player/Tests/PlayerTests/LocalEngineTests.swift. Start a stereo 48 kHz clip, pause, switch to a mono 44.1 kHz clip, and switch back. The unchanged engine terminated with Core Audio error -10868 during the test on Mac.
 - [x] Change Packages/Player/Sources/Player/LocalEngine.swift so every format change stops the engine before making the first connection, including when playback is paused. An offline probe confirmed that a paused graph reinitialized the effect with 44.1 kHz input and 48 kHz output and that an explicit stop deferred initialization until both buses matched. The regression and all 222 Player tests passed on Mac.
-- [ ] Run Crapper and Dryer on changed code and Mutator on the edited audio graph code. Use GPT-6.3 Astra to review the audio graph change and its regression coverage. Record results and baseline findings.
+- [x] Run Crapper and Dryer on changed code and Mutator on the edited audio graph code. Use GPT-6.3 Astra to review the audio graph change and its regression coverage. Record results and baseline findings.
 - [ ] On Mac, verify the new engine starts playback, advances after a format change, and resumes after a pause. Record the checks in a separate verification commit.
+
+## Code review and checks
+
+- GPT-6.3 Astra reviewed the graph change and the regression. The test observes the first rendered buffer from each track. The same-format path and speed-only changes retain their existing behavior.
+- Crapper reported 90.9% line coverage and a CRAP score of 5.0 for the changed method. Unchanged methods elsewhere in the file still score above 10.
+- Dryer reported no duplicate candidates in the changed file at the 0.8 threshold.
+- Mutator ran two mutations of the format-change condition. The regression caught both. The pre-fix run also separately proved that keeping the old conditional stop reproduces the crash.
