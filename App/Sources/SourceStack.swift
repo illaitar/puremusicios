@@ -47,7 +47,7 @@ struct SourceStack {
             of: YandexAudioEvent.self,
             bufferingPolicy: .bufferingNewest(8))
         // Порядок = порядок переключателей в Настройках; первый — основной источник поиска.
-        let downloadSources: [any OfferSource] = [
+        let sources: [any OfferSource] = [
             YouTubeOffers(youtube),
             YandexSource(token: yandexToken, events: { yandexMailbox.yield($0) }),
             SoundCloudSource(
@@ -60,9 +60,9 @@ struct SourceStack {
                     })),
             ArchiveSource(),
             JamendoSource(clientID: { box.current.jamendoKey }),
+            ZaycevSource(),
         ]
-        let sources = downloadSources + [ZaycevSource()]
-        let picker = SourcePicker(sources: downloadSources, preferences: box, book: book)
+        let picker = SourcePicker(sources: sources, preferences: box, book: book)
         let router = StreamRouter(sources: sources, preferences: box, book: book)
         let aliases = SourceAliases(
             file: paths.applicationSupport.appending(path: "source-aliases.json"))
@@ -82,7 +82,7 @@ struct SourceStack {
         self.streams = StreamRoutes(router: router, youtube: youtube)
         self.saver = SaveRouter(
             queues: Self.downloadQueues(
-                for: downloadSources, youtube: youtubeQueue, store: store, covers: covers),
+                for: sources, youtube: youtubeQueue, store: store, covers: covers),
             picker: picker, aliases: aliases, store: store,
             youtubeBlocked: { [block = youtube.block] in block.isBlocked })
         self.yandexEvents = yandexEvents

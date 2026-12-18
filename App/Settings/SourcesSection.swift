@@ -125,7 +125,8 @@ struct SourcesSection: View {
                 ?? "полные версии треков, AAC 160"
         }
         if provider == .zaycev {
-            return app.sources.status.note(for: .zaycev) ?? "прослушивание без входа"
+            return app.sources.status.note(for: .zaycev)
+                ?? "прослушивание и доступные загрузки без входа"
         }
         if !preferences.isActive(provider) { return "нужен client_id — ниже" }
         return app.sources.status.note(for: provider)

@@ -42,7 +42,7 @@ public enum SourceAccessError: Error, Equatable, Sendable, LocalizedError {
         case .noUsableAudio(let p): "\(p.displayName): нет звука в поддерживаемом формате"
         case .notStreamable(.zaycev): "Zaycev.net: гостевой поток недоступен"
         case .notStreamable(let p): "\(p.displayName): слушать можно только после сохранения"
-        case .downloadNotAllowed(.zaycev): "Zaycev.net: в приложении доступно только прослушивание"
+        case .downloadNotAllowed(.zaycev): "Zaycev.net: этот трек недоступен для гостевого скачивания"
         case .downloadNotAllowed(let p): "\(p.displayName): автор запретил скачивание — можно только слушать"
         case .badResponse(let p, let why): "\(p.displayName) ответил непонятно: \(why)"
         case .unreachable(let p): "\(p.displayName) не отвечает — проверь сеть"

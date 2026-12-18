@@ -77,8 +77,8 @@ extension LibraryStore {
     public static func isRedownloadable(_ provider: String) -> Bool {
         guard let provider = Provider(rawValue: provider) else { return false }
         switch provider {
-        case .youtube, .bandcamp, .archive, .jamendo, .yandex, .soundcloud: return true
-        case .fileImport, .mashup, .zaycev: return false
+        case .youtube, .bandcamp, .archive, .jamendo, .yandex, .soundcloud, .zaycev: return true
+        case .fileImport, .mashup: return false
         }
     }
 

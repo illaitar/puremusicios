@@ -43,6 +43,8 @@ extension DownloadFailure {
         case .sourceUnavailable where provider == .soundcloud: return "SoundCloud не отдал трек — попробуй позже"
         case .corruptSource where provider == .soundcloud: return "SoundCloud отдал не весь трек — длительность не совпала"
         case .unsupportedCodec where provider == .soundcloud: return "SoundCloud: нет звука в поддерживаемом формате"
+        case .downloadNotAllowed where provider == .zaycev:
+            return SourceAccessError.downloadNotAllowed(.zaycev).messageRU
         case .regionBlocked: return "\(provider.displayName) закрыл этот трек для твоей страны"
         case .sourceUnavailable: return "\(provider.displayName) не отдал файл — попробуй позже"
         default: return messageRU

@@ -29,16 +29,41 @@ struct ZaycevSourceTests {
         #expect(!tracks.isEmpty)
     }
 
-    @Test func guestSearchUsesCatalogOrderAndOnlyOffersPlayableTracks() async throws {
+    @Test func guestSearchUsesCatalogOrderAndRespectsPlaybackAndDownloadPermissions() async throws {
         let source = makeSource()
         let offers = try await source.searchOffers("Баста Моя игра")
-        #expect(offers.map(\.candidate.providerID) == ["6717082"])
+        #expect(offers.map(\.candidate.providerID) == ["6717082", "3"])
         let offer = try #require(offers.first)
         #expect(offer.provider == .zaycev)
         #expect(offer.candidate.durationSeconds == 270)
         #expect(offer.streamQuality?.kbps == 320)
-        #expect(offer.saveQuality == nil)
+        #expect(offer.saveQuality?.kbps == 320)
+        #expect(offers.last?.saveQuality == nil)
         #expect(SourcePicker.assumed(offer.candidate).saveQuality == nil)
+    }
+
+    @Test func guestDownloadUsesItsOwnLocatorAndTheCatalogDuration() async throws {
+        let stream = try await makeSource().resolve(providerID: "6717082")
+        #expect(stream.url.host == "zaycev.cdn.zerocdn.com")
+        #expect(stream.source.codec == .mp3)
+        #expect(stream.source.kbps == 320)
+        #expect(stream.durationSeconds == 270)
+        #expect(stream.contentLength == nil)
+    }
+
+    @Test func aGuestStreamWithoutDownloadPermissionDoesNotBecomeAFile() async {
+        await #expect(throws: SourceAccessError.downloadNotAllowed(.zaycev)) {
+            try await makeSource(downloadable: false).resolve(providerID: "6717082")
+        }
+    }
+
+    @Test func rejectsDownloadLinksOutsideTheSourceCDN() async {
+        await #expect(
+            throws: SourceAccessError.badResponse(.zaycev, "некорректная ссылка для скачивания")
+        ) {
+            try await makeSource(downloadHost: "zaycev.cdn.zerocdn.com.invalid").resolve(
+                providerID: "6717082")
+        }
     }
 
     @Test(arguments: [true, false])
@@ -68,9 +93,10 @@ struct ZaycevSourceTests {
         }
     }
 
-    private func makeSource(available: Bool = true, mediaHost: String = "dl.zaycev.net")
-        -> ZaycevSource
-    {
+    private func makeSource(
+        available: Bool = true, downloadable: Bool = true,
+        mediaHost: String = "dl.zaycev.net", downloadHost: String = "zaycev.cdn.zerocdn.com"
+    ) -> ZaycevSource {
         ZaycevSource { request in
             let url = try #require(request.url)
             #expect(!request.httpShouldHandleCookies)
@@ -82,10 +108,11 @@ struct ZaycevSourceTests {
                     URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?
                         .value == "Баста Моя игра")
                 body = """
-                    {"trackIds":[6717082,2],"tracksInfo":{
+                    {"trackIds":[6717082,2,3],"tracksInfo":{
                       "2":{"track":"Locked","playbackEnabled":false,"duration":"01:30"},
+                      "3":{"track":"Stream only","playbackEnabled":true,"downloadEnabled":false,"duration":"01:30"},
                       "6717082":{"track":"Моя игра","artistName":"Баста","duration":"04:30",
-                                 "playbackEnabled":true,"bitrate":320}}}
+                                 "playbackEnabled":true,"downloadEnabled":true,"bitrate":320}}}
                     """
             case "/api/external/track/filezmeta":
                 #expect(request.httpMethod == "POST")
@@ -94,12 +121,20 @@ struct ZaycevSourceTests {
                     JSONSerialization.jsonObject(with: requestBody) as? [String: Any])
                 #expect(json["trackIds"] as? [Int] == [6_717_082])
                 #expect(json["subscription"] as? Bool == false)
+                let stream = available ? #""guest-locator""# : "null"
+                let download = downloadable ? #""guest-download""# : "null"
                 body =
-                    available
-                    ? #"{"tracks":[{"id":6717082,"streaming":"guest-locator"}]}"#
-                    : #"{"tracks":[{"id":6717082,"streaming":null}]}"#
+                    #"{"tracks":[{"id":6717082,"streaming":\#(stream),"download":\#(download)}]}"#
             case "/api/external/track/play/guest-locator":
                 body = #"{"url":"https://\#(mediaHost)/music/example"}"#
+            case "/api/external/track/tracks/info":
+                #expect(request.httpMethod == "POST")
+                body = """
+                    {"tracksInfo":{"6717082":{"track":"Моя игра","duration":"04:30",
+                                              "playbackEnabled":true,"downloadEnabled":true,"bitrate":320}}}
+                    """
+            case "/api/external/track/download/guest-download":
+                body = "https://\(downloadHost)/music/example\n"
             default:
                 Issue.record("Unexpected request to \(url.path)")
                 throw URLError(.unsupportedURL)

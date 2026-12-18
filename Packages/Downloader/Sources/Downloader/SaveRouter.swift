@@ -37,6 +37,8 @@ public actor SaveRouter {
     /// Группа фоновых задач очереди загрузок (`DownloadJobs.group`): только им при паузе YouTube не пробуют YouTube.
     public static let backgroundGroup = "download-jobs"
 
+    public static let youtubeRescueProviders: Set<Provider> = [.yandex, .soundcloud, .zaycev]
+
     /// Идущее сохранение строки: группа («Скачать альбом», «Скачать всё»), текущая попытка (источник и ключ
     /// в его очереди), остановлено ли.
     struct Run {
@@ -228,7 +230,7 @@ public actor SaveRouter {
     private func runManual(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
                            blocked: Bool, emit: @Sendable (RoutedState) -> Void) async {
         let available = Set(queues.keys)
-        let eligible = blocked ? available.intersection([.yandex, .soundcloud]) : available
+        let eligible = blocked ? available.intersection(Self.youtubeRescueProviders) : available
         let mapped = mappedYandexOffer(for: display, preferences: preferences)
         guard var choices = picker.manualAttempts(for: display, preferences: preferences,
                                                   including: [mapped].compactMap { $0 }, only: eligible) else { return }
@@ -251,8 +253,7 @@ public actor SaveRouter {
 
     /// Пауза сети YouTube, фоновая задача строки YouTube: YouTube не трогаем. Сначала известный Яндекс (сопоставление
     /// импорта); не он или не отдал — один короткий поиск уверенного совпадения у Яндекса (если ещё не пробовали)
-    /// и SoundCloud (план 30), попытки по порядку сохранения, под видом строки. Ничего — итог «YouTube не пускает»:
-    /// задача откладывается без траты попытки, как раньше.
+    /// и других резервных источников. Если файл не найден, задача откладывается без траты попытки.
     func runDuringBlock(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
                         emit: @Sendable (RoutedState) -> Void) async {
         let walled = RoutedState(state: .failed(.youtubeBlocked), provider: .youtube)
@@ -264,9 +265,9 @@ public actor SaveRouter {
             if case .finished = await tryOffers([mapped], display: display, token: token, group: group, tried: &tried,
                                                 last: &last, emit: emit) { return }
         }
-        var wanted = Set<Provider>()
-        if queues[.yandex] != nil, preferences.isActive(.yandex), !tried.contains(.yandex) { wanted.insert(.yandex) }
-        if queues[.soundcloud] != nil, preferences.isActive(.soundcloud) { wanted.insert(.soundcloud) }
+        let wanted = Self.youtubeRescueProviders.subtracting(tried).filter {
+            queues[$0] != nil && preferences.isActive($0)
+        }
         guard !wanted.isEmpty else {
             emit(walled)
             return

@@ -13,6 +13,22 @@ extension OfferBook {
 }
 
 struct SourcePickerTests {
+    @Test(arguments: [false, true])
+    func anExactZaycevIDCanBeRetriedAfterRestart(manual: Bool) async throws {
+        let row = Candidate.make(.zaycev, "42", "True Love Waits", "Radiohead", seconds: 285)
+        let prefs = SourcePreferences(priority: manual ? [.zaycev] : [])
+        let source = FakeOfferSource(provider: .zaycev)
+        let empty = picker([source], prefs: prefs)
+        #expect(empty.knownBest(for: row) == nil)
+        #expect(try await empty.attempts(for: row).map(\.candidate.id) == [row.id])
+        #expect(source.lookups.all.isEmpty)
+
+        let locked = picker([source], book: .with(row, [.streamOnly(row)]), prefs: prefs)
+        await #expect(throws: SourceAccessError.downloadNotAllowed(.zaycev)) {
+            try await locked.attempts(for: row)
+        }
+    }
+
     @Test func manualPriorityChecksMissingHigherProviderEvenWithKnownLossless() async throws {
         let soundcloud = Candidate.make(.soundcloud, "s", "True Love Waits", "Radiohead", seconds: 285)
         let match = SourceOffer(candidate: soundcloud, saveQuality: .soundcloudExpected,
