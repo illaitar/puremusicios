@@ -181,13 +181,15 @@ public actor SaveRouter {
             return
         }
         emit(RoutedState(state: .resolving, provider: display.provider))
+        let prefs = picker.currentPreferences
         if display.provider == .youtube, group == Self.backgroundGroup, youtubeBlocked() {
-            await runDuringBlock(display, token: token, group: group, emit: emit)
+            await runDuringBlock(display, token: token, group: group, preferences: prefs, emit: emit)
             return
         }
-        let attempts: [SourceOffer]
+        let mapped = prefs.priorityOrder.flatMap { _ in mappedYandexOffer(for: display, preferences: prefs) }
+        let plan: SourcePicker.AttemptPlan
         do {
-            attempts = try await picker.attempts(for: display)
+            plan = try await picker.plan(for: display, preferences: prefs, including: [mapped].compactMap { $0 })
         } catch let error as SourceAccessError {
             emit(RoutedState(state: .failed(DownloadFailure(access: error)), provider: error.provider ?? display.provider))
             return
@@ -197,18 +199,20 @@ public actor SaveRouter {
         }
         var last = RoutedState(state: .failed(.sourceUnavailable), provider: display.provider)
         var tried = Set<Provider>()
-        switch await tryOffers(attempts, display: display, token: token, group: group, tried: &tried, last: &last,
+        switch await tryOffers(plan.offers, display: display, token: token, group: group, tried: &tried, last: &last,
                                emit: emit) {
         case .finished: return
         case .exhausted: break
         }
         // Все упали (не «нет места», не запись, не остановка) — тот же трек у тех, кого ещё не пробовали.
         var more: [SourceOffer] = []
-        // Известный id Яндекса (сопоставление импорта) надёжнее поиска: он идёт первым и поиск Яндекса заменяет.
-        if display.provider == .youtube, !tried.contains(.yandex), let mapped = mappedYandexOffer(for: display) {
-            more.append(mapped)
+        if prefs.priorityOrder == nil, !tried.contains(.yandex),
+           let mapped = mappedYandexOffer(for: display, preferences: picker.currentPreferences) {
+            more = [mapped]
         }
-        more += await picker.fallbacks(for: display, skipping: tried.union(more.isEmpty ? [] : [.yandex]))
+        more += await picker.fallbacks(for: display, skipping: tried.union(more.map(\.provider)),
+                                       preferences: prefs.priorityOrder == nil ? nil : prefs,
+                                       alreadySearched: plan.searched, remainingLookupTime: plan.remainingLookupTime)
         more = more.filter { queues[$0.provider] != nil }
         if !more.isEmpty, !stopped(display.id, token) {
             DebugLog.append("save \(display.id) fallback after=\(tried.map(\.rawValue).sorted().joined(separator: ",")) "
@@ -223,23 +227,26 @@ public actor SaveRouter {
     /// импорта); не он или не отдал — один короткий поиск уверенного совпадения у Яндекса (если ещё не пробовали)
     /// и SoundCloud (план 30), попытки по порядку сохранения, под видом строки. Ничего — итог «YouTube не пускает»:
     /// задача откладывается без траты попытки, как раньше.
-    func runDuringBlock(_ display: Candidate, token: UUID, group: String?, emit: @Sendable (RoutedState) -> Void) async {
+    func runDuringBlock(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
+                        emit: @Sendable (RoutedState) -> Void) async {
         let walled = RoutedState(state: .failed(.youtubeBlocked), provider: .youtube)
         var tried = Set<Provider>()
         var last = walled
-        if queues[.yandex] != nil, let mapped = mappedYandexOffer(for: display) {
+        let mapped = mappedYandexOffer(for: display, preferences: preferences)
+        if preferences.priorityOrder == nil, queues[.yandex] != nil, let mapped {
             DebugLog.append("save \(display.id) youtube paused, via=\(mapped.candidate.id)", paths: store.paths)
             if case .finished = await tryOffers([mapped], display: display, token: token, group: group, tried: &tried,
                                                 last: &last, emit: emit) { return }
         }
         var wanted = Set<Provider>()
-        if queues[.yandex] != nil, picker.yandexReady, !tried.contains(.yandex) { wanted.insert(.yandex) }
-        if queues[.soundcloud] != nil { wanted.insert(.soundcloud) }
+        if queues[.yandex] != nil, preferences.isActive(.yandex), !tried.contains(.yandex) { wanted.insert(.yandex) }
+        if queues[.soundcloud] != nil, preferences.isActive(.soundcloud) { wanted.insert(.soundcloud) }
         guard !wanted.isEmpty else {
             emit(walled)
             return
         }
-        let offers = await picker.fallbacks(for: display, skipping: Set(Provider.allCases).subtracting(wanted))
+        let offers = await picker.fallbacks(for: display, skipping: Set(Provider.allCases).subtracting(wanted),
+                                            preferences: preferences, including: [mapped].compactMap { $0 })
             .filter { wanted.contains($0.provider) }
         guard !offers.isEmpty else {
             emit(walled)
@@ -256,8 +263,8 @@ public actor SaveRouter {
 
     /// Трек Яндекса, с которым строка YouTube сопоставлена при импорте (план 09), как предложение под видом строки.
     /// Только при работающем Яндексе; нет сопоставления — nil.
-    func mappedYandexOffer(for display: Candidate) -> SourceOffer? {
-        guard display.provider == .youtube, picker.yandexReady,
+    func mappedYandexOffer(for display: Candidate, preferences: SourcePreferences) -> SourceOffer? {
+        guard display.provider == .youtube, preferences.isActive(.yandex),
               let track = try? store.yandexTrack(mappedTo: display.provider, providerID: display.providerID)
         else { return nil }
         let offer = SourceOffer(candidate: Candidate(yandex: track), saveQuality: .yandexExpected,

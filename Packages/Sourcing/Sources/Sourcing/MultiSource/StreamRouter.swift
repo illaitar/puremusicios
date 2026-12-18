@@ -23,23 +23,33 @@ public struct StreamRouter: Sendable {
     let sources: [any OfferSource]
     let preferences: SourcePreferencesBox
     let book: OfferBook
+    let lookupDeadline: Double
 
-    public init(sources: [any OfferSource], preferences: SourcePreferencesBox, book: OfferBook) {
+    public init(sources: [any OfferSource], preferences: SourcePreferencesBox, book: OfferBook,
+                lookupDeadline: Double = 2) {
         self.sources = sources
         self.preferences = preferences
         self.book = book
+        self.lookupDeadline = lookupDeadline
     }
 
     public func choices(for display: Candidate) -> [SourceOffer] {
         let prefs = preferences.current
-        let offers = book.offers(for: display.id) ?? [SourcePicker.assumed(display)]
-        return SourceRanking.forStreaming(offers.filter { prefs.isActive($0.provider) && $0.streamQuality != nil })
+        return Self.ordered(known(for: display), prefs: prefs)
     }
 
-    public func playableStream(for display: Candidate) async throws -> RoutedStream {
-        let ordered = choices(for: display)
+    public func playableStream(for display: Candidate, allowPriorityLookup: Bool = true) async throws -> RoutedStream {
+        let prefs = preferences.current
+        let known = known(for: display)
+        var ordered = Self.ordered(known, prefs: prefs)
+        if allowPriorityLookup, let order = prefs.priorityOrder {
+            let higher = SourceLookup.higherPriority(than: ordered.first?.provider, known: known, order: order)
+            let found = await SourceLookup.find(display, among: sources, preferences: prefs, only: higher,
+                                                deadline: lookupDeadline) { $0.streamQuality }
+            ordered = Self.ordered(ordered + found, prefs: prefs)
+        }
+        try Task.checkCancellation()
         guard !ordered.isEmpty else {
-            let prefs = preferences.current
             if !prefs.isEnabled(display.provider) { throw SourceAccessError.disabled(display.provider) }
             if display.provider == .yandex, let refusal = prefs.yandex.refusal { throw refusal }
             if !prefs.isActive(display.provider) { throw SourceAccessError.notConfigured(display.provider) }
@@ -57,5 +67,14 @@ public struct StreamRouter: Sendable {
             }
         }
         throw lastError
+    }
+
+    private func known(for display: Candidate) -> [SourceOffer] {
+        book.offers(for: display.id) ?? [SourcePicker.assumed(display)]
+    }
+
+    private static func ordered(_ offers: [SourceOffer], prefs: SourcePreferences) -> [SourceOffer] {
+        SourceRanking.forStreaming(offers.filter { prefs.isActive($0.provider) && $0.streamQuality != nil },
+                                   priority: prefs.priorityOrder)
     }
 }

@@ -42,14 +42,18 @@ extension AppModel {
     ) -> StreamPrefetch {
         let links = PrefetchLinks(
             resolve: { request in
-                guard let videoID = youtubeVideoID(request.id) else { return nil }
+                guard let videoID = youtubeVideoID(request.id),
+                    search.shouldPrefetchYouTube(providerID: videoID)
+                else { return nil }
                 // Пауза после бот-проверки, YouTube выключен, у строки источник лучше — молчит и ничего не кладёт.
                 await search.prefetchStream(providerID: videoID)
                 return source.cachedStream(providerID: videoID).map(StreamLink.init(cached:))
             },
             cached: { request in
-                youtubeVideoID(request.id).flatMap { source.cachedStream(providerID: $0) }.map(
-                    StreamLink.init(cached:))
+                guard let videoID = youtubeVideoID(request.id),
+                    search.shouldPrefetchYouTube(providerID: videoID)
+                else { return nil }
+                return source.cachedStream(providerID: videoID).map(StreamLink.init(cached:))
             },
             forget: { request in
                 if let videoID = youtubeVideoID(request.id) {

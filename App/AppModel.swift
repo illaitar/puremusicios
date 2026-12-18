@@ -358,24 +358,6 @@ final class AppModel {
         }
     }
 
-    /// Настройки «Источников» (и вход/Плюс Яндекса) → снимок для фоновых поиска и сохранения; набор сменился — поиск
-    /// переспрашивается.
-    private func observeSourceSettings() {
-        let settings = self.settings
-        let yandex = self.yandex
-        let box = sources.preferences
-        let search = self.search
-        Task {
-            for await preferences in Observations({
-                SourcePreferences(settings, yandex: yandex.audioAccess)
-            }) {
-                guard preferences != box.current else { continue }
-                box.set(preferences)
-                await search.submit()
-            }
-        }
-    }
-
     #if DEBUG
         @ObservationIgnored private var debugAutoplayDone = false
     #endif

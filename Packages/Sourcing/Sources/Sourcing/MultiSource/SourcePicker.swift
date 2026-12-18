@@ -27,27 +27,66 @@ public struct SourcePicker: Sendable {
     }
 
     /// Предложения в порядке попыток; пустым не бывает: нечего пробовать — честная причина (`SourceAccessError`).
-    public func attempts(for display: Candidate) async throws -> [SourceOffer] {
-        let prefs = preferences.current
+    public func attempts(for display: Candidate, preferences snapshot: SourcePreferences? = nil,
+                         including additional: [SourceOffer] = []) async throws -> [SourceOffer] {
+        try await plan(for: display, preferences: snapshot ?? preferences.current, including: additional).offers
+    }
+
+    public struct AttemptPlan: Sendable {
+        public let offers: [SourceOffer]
+        public let searched: Set<Provider>
+        public let remainingLookupTime: Double?
+    }
+
+    public func plan(for display: Candidate, preferences prefs: SourcePreferences,
+                     including additional: [SourceOffer]) async throws -> AttemptPlan {
         let known = book.offers(for: display.id)
-        let offers = known ?? [Self.assumed(display)]
+        var offers = known ?? [Self.assumed(display)]
+        let providersWithFile = Set(offers.filter { $0.saveQuality != nil }.map(\.provider))
+        offers += additional.filter { !providersWithFile.contains($0.provider) }
         var usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
-        let hasLossless = usable.contains { $0.saveQuality?.lossless == true }
-        let exactYandex = known == nil && display.provider == .yandex && !usable.isEmpty
-        if !hasLossless && !exactYandex && (known == nil || usable.isEmpty) {
+        var searched = Set<Provider>()
+        var remainingLookupTime: Double?
+        if let order = prefs.priorityOrder {
+            let best = SourceRanking.forSaving(usable, priority: order).first?.provider
+            searched = SourceLookup.higherPriority(than: best, known: offers, order: order)
+            let started = ContinuousClock.now
+            usable += await lookup(display, skipping: [], prefs: prefs, only: searched)
+            let elapsed = (ContinuousClock.now - started).components
+            remainingLookupTime = max(0, lookupDeadline - Double(elapsed.seconds) - Double(elapsed.attoseconds) / 1e18)
+        } else if !usable.contains(where: { $0.saveQuality?.lossless == true }),
+                  !(known == nil && display.provider == .yandex && !usable.isEmpty),
+                  known == nil || usable.isEmpty {
             usable += await lookup(display, skipping: Set(offers.map(\.provider)), prefs: prefs)
         }
+        try Task.checkCancellation()
         guard !usable.isEmpty else { throw Self.reason(display, offers: offers, prefs: prefs) }
-        return SourceRanking.forSaving(usable).map { Self.saving($0, as: display) }
+        let ranked = SourceRanking.forSaving(usable, priority: prefs.priorityOrder)
+        return AttemptPlan(offers: ranked.map { Self.saving($0, as: display) }, searched: searched,
+                           remainingLookupTime: remainingLookupTime)
     }
 
     /// План 29: все попытки упали — тот же трек у включённых источников, которых ещё не пробовали (только
     /// подтверждённое совпадение), в порядке сохранения и под видом строки. YouTube под проверкой на робота → Яндекс;
     /// Яндекс без Плюса → YouTube. Ничего — пусто.
-    public func fallbacks(for display: Candidate, skipping tried: Set<Provider>) async -> [SourceOffer] {
-        let found = await lookup(display, skipping: tried, prefs: preferences.current)
-        return SourceRanking.forSaving(found).map { Self.saving($0, as: display) }
+    public func fallbacks(for display: Candidate, skipping tried: Set<Provider>,
+                          preferences snapshot: SourcePreferences? = nil,
+                          including additional: [SourceOffer] = [], alreadySearched: Set<Provider> = [],
+                          remainingLookupTime: Double? = nil) async -> [SourceOffer] {
+        let prefs = snapshot ?? preferences.current
+        var known = additional.filter { prefs.isActive($0.provider) && !tried.contains($0.provider) }
+        if prefs.priorityOrder != nil {
+            let covered = tried.union(known.map(\.provider))
+            known += (book.offers(for: display.id) ?? []).filter {
+                prefs.isActive($0.provider) && $0.saveQuality != nil && !covered.contains($0.provider)
+            }
+        }
+        let skipping = tried.union(known.map(\.provider)).union(alreadySearched)
+        let found = await lookup(display, skipping: skipping, prefs: prefs, deadline: remainingLookupTime)
+        return SourceRanking.forSaving(known + found, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
     }
+
+    public var currentPreferences: SourcePreferences { preferences.current }
 
     /// Яндекс сейчас участвует (вход есть, Плюс не известен как отсутствующий).
     public var yandexReady: Bool { preferences.current.isActive(.yandex) }
@@ -56,28 +95,18 @@ public struct SourcePicker: Sendable {
     public func knownBest(for display: Candidate) -> SourceOffer? {
         let prefs = preferences.current
         let offers = book.offers(for: display.id) ?? [Self.assumed(display)]
-        return SourceRanking.forSaving(offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }).first
+        let usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
+        return SourceRanking.forSaving(usable, priority: prefs.priorityOrder).first
     }
 
     /// Тот же трек у включённых источников, которых у строки ещё нет. Не успел или упал — просто без него:
     /// сохранение пойдёт из того, что есть.
-    func lookup(_ display: Candidate, skipping: Set<Provider>, prefs: SourcePreferences) async -> [SourceOffer] {
-        let targets = sources.filter {
-            prefs.isActive($0.provider) && !skipping.contains($0.provider) && !($0 is any LinkClaimingSource)
-        }
-        guard !targets.isEmpty else { return [] }
-        let deadline = lookupDeadline
-        return await withTaskGroup(of: (Int, SourceOffer?).self) { group in
-            for (index, source) in targets.enumerated() {
-                group.addTask {
-                    let found = try? await Deadline.run(seconds: deadline) { try await source.lookup(display) }
-                    return (index, found?.first { $0.saveQuality != nil && Self.isConfirmed(display, $0) })
-                }
-            }
-            var out = [SourceOffer?](repeating: nil, count: targets.count)
-            for await (index, offer) in group { out[index] = offer }
-            return out.compactMap { $0 }
-        }
+    func lookup(_ display: Candidate, skipping: Set<Provider>, prefs: SourcePreferences,
+                only: Set<Provider>? = nil, deadline: Double? = nil) async -> [SourceOffer] {
+        let seconds = deadline ?? lookupDeadline
+        guard seconds > 0 else { return [] }
+        return await SourceLookup.find(display, among: sources, preferences: prefs, skipping: skipping,
+                                       only: only, deadline: seconds) { $0.saveQuality }
     }
 
     /// Тот же трек, и это подтверждено длительностями (известны обе) или альбомами (известны оба). У строки без
