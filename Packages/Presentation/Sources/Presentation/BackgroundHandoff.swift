@@ -128,12 +128,13 @@ public final class BackgroundHandoff {
         let queued = peeked.map(\.candidate).filter { $0.provider == .youtube }
         var seen: Set<String> = []
         var handed = 0
-        let inFlight = fetcher.snapshot.inFlight
+        let snapshot = fetcher.snapshot
         for (index, candidate) in (running + queued).enumerated() where seen.insert(candidate.id).inserted {
             let fromQueue = index >= running.count
             if fromQueue, handed >= Self.lookahead { break }
-            guard !board.isSaved(candidate), !jobs.paused else { continue }
-            if inFlight.contains(candidate.id) {
+            // Ссылка может оставаться живой по сроку даже после 403. Эту задачу заберёт обычная очередь.
+            guard !board.isSaved(candidate), !jobs.paused, snapshot.failures[candidate.id] != .linkExpired else { continue }
+            if snapshot.inFlight.contains(candidate.id) {
                 if fromQueue { handed += 1 }
                 continue
             }

@@ -237,6 +237,9 @@ struct BackgroundHandoffTests {
                                                 file: try pieceFile()))
         #expect(await eventually { r.handoff.failedCount == 1 })
         #expect(r.handoff.lastFailure == "Ссылка YouTube истекла — докачаю, когда откроешь приложение")
+        await r.handoff.handOff()
+        #expect(r.net.descriptions == [description])
+        #expect(r.handoff.failedCount == 1)
         r.fake.send("a", .done(trackID: "t1"), finish: true)
         #expect(await eventually { r.handoff.failedCount == 0 && r.handoff.lastFailure == nil })
     }
