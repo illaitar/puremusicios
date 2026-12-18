@@ -73,6 +73,28 @@ public struct StreamRouter: Sendable {
         book.offers(for: display.id) ?? [SourcePicker.assumed(display)]
     }
 
+    /// Для подготовки очереди: запрос к новой площадке откладывается до запуска трека.
+    public func needsPriorityLookup(for display: Candidate) -> Bool {
+        needsPriorityLookup(for: display, prefs: preferences.current)
+    }
+
+    private func needsPriorityLookup(for display: Candidate, prefs: SourcePreferences) -> Bool {
+        guard let order = prefs.priorityOrder else { return false }
+        let offers = known(for: display)
+        let higher = SourceLookup.higherPriority(than: Self.ordered(offers, prefs: prefs).first?.provider,
+                                                known: offers, order: order)
+        return sources.contains {
+            higher.contains($0.provider) && prefs.isActive($0.provider) && !($0 is any LinkClaimingSource)
+        }
+    }
+
+    public func prefersCachedYouTube(for display: Candidate) -> Bool {
+        let prefs = preferences.current
+        guard prefs.priorityOrder != nil else { return true }
+        let knownProvider = Self.ordered(known(for: display), prefs: prefs).first?.provider
+        return (knownProvider == nil || knownProvider == .youtube) && !needsPriorityLookup(for: display, prefs: prefs)
+    }
+
     private static func ordered(_ offers: [SourceOffer], prefs: SourcePreferences) -> [SourceOffer] {
         SourceRanking.forStreaming(offers.filter { prefs.isActive($0.provider) && $0.streamQuality != nil },
                                    priority: prefs.priorityOrder)

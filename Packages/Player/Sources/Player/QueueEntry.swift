@@ -37,30 +37,49 @@ public struct StreamLink: Sendable, Equatable {
     public let fromCache: Bool
     /// План 19: Opus этого видео в хранилище байтов (свой движок); nil — только `url` для AVPlayer.
     public let bytes: ByteSource?
+    public let provider: Provider?
 
-    public init(url: URL, durationSeconds: Double?, fromCache: Bool = false, bytes: ByteSource? = nil) {
+    public init(url: URL, durationSeconds: Double?, fromCache: Bool = false, bytes: ByteSource? = nil,
+                provider: Provider? = nil) {
         self.url = url
         self.durationSeconds = durationSeconds
         self.fromCache = fromCache
         self.bytes = bytes
+        self.provider = provider
     }
 }
 
 /// Откуда плеер берёт ссылки потоков очереди: тот же путь, что у прослушки (`Listening`: StreamRouter, кэш).
 /// Ошибка resolve — лучше `PlayerError.streamUnavailable` с причиной по-русски; другое плеер назовёт сам.
 public struct StreamLinks {
+    public enum YouTubeCachePolicy {
+        case first, fallback, disabled
+    }
+
     public var resolve: @MainActor (StreamRequest) async throws -> StreamLink
     public var forget: @MainActor (StreamRequest) -> Void
     /// Пре-резолв: положить ссылку в кэш заранее, пока играет трек перед потоком (свой движок, план 10b), — стык
     /// потом берёт её из кэша (`resolve` → `fromCache`) и не ждёт сети. Ошибок не бросает: не вышло — `resolve` добудет сам.
     public var prefetch: @MainActor (StreamRequest) async -> Void
+    public var youtubeCache: @MainActor (StreamRequest) -> YouTubeCachePolicy
+    public var didUseYouTubeCache: @MainActor (StreamRequest) -> Void
+    public var deferUntilStart: @MainActor (StreamRequest) -> Bool
+    public var refreshYouTube: (@MainActor (String) async throws -> ByteLink)?
 
     public init(resolve: @escaping @MainActor (StreamRequest) async throws -> StreamLink,
                 forget: @escaping @MainActor (StreamRequest) -> Void,
-                prefetch: @escaping @MainActor (StreamRequest) async -> Void = { _ in }) {
+                prefetch: @escaping @MainActor (StreamRequest) async -> Void = { _ in },
+                youtubeCache: @escaping @MainActor (StreamRequest) -> YouTubeCachePolicy = { _ in .first },
+                didUseYouTubeCache: @escaping @MainActor (StreamRequest) -> Void = { _ in },
+                deferUntilStart: @escaping @MainActor (StreamRequest) -> Bool = { _ in false },
+                refreshYouTube: (@MainActor (String) async throws -> ByteLink)? = nil) {
         self.resolve = resolve
         self.forget = forget
         self.prefetch = prefetch
+        self.youtubeCache = youtubeCache
+        self.didUseYouTubeCache = didUseYouTubeCache
+        self.deferUntilStart = deferUntilStart
+        self.refreshYouTube = refreshYouTube
     }
 }
 

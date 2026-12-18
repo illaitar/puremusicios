@@ -74,30 +74,27 @@ extension AppModel {
     func connectQueueStreams() {
         let streams = sources.streams
         let search = sources.search
+        let preferences = sources.preferences
         player.streamLinks = StreamLinks(
             resolve: { [weak self] request in
-                // Прослушка на своём движке (план 19) — тоже поток очереди: её строка в `listening.current`.
-                guard
-                    let candidate = self?.streamCandidates[request.id]
-                        ?? self?.listening.current.flatMap({ $0.id == request.id ? $0 : nil })
-                else {
+                guard let candidate = self?.queueStreamCandidate(request) else {
                     throw PlayerError.streamFailed(id: request.id, network: false)
                 }
                 do {
-                    let stream = try await streams.resolve(candidate)
+                    let route = try await streams.resolveRoute(candidate)
+                    let stream = route.stream
                     return StreamLink(
                         url: stream.url, durationSeconds: stream.durationSeconds,
-                        fromCache: stream.fromCache, bytes: stream.bytes)
+                        fromCache: stream.fromCache, bytes: stream.bytes, provider: route.provider)
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     throw PlayerError.streamUnavailable(
                         id: request.id, reason: ErrorText.stream(error))
                 }
             },
             forget: { [weak self] request in
-                guard
-                    let candidate = self?.streamCandidates[request.id]
-                        ?? self?.listening.current.flatMap({ $0.id == request.id ? $0 : nil })
-                else { return }
+                guard let candidate = self?.queueStreamCandidate(request) else { return }
                 streams.forget(candidate)
             },
             // Свой движок: поток стал следующим за играющим треком — ссылка в кэш заранее, тем же пре-резолвом,
@@ -105,6 +102,25 @@ extension AppModel {
             prefetch: { [weak self] request in
                 guard let candidate = self?.streamCandidates[request.id] else { return }
                 await search.prefetchStream(providerID: candidate.providerID)
-            })
+            },
+            youtubeCache: { [weak self] request in
+                guard preferences.current.isActive(.youtube) else { return .disabled }
+                guard let candidate = self?.queueStreamCandidate(request) else { return .first }
+                return streams.router.prefersCachedYouTube(for: candidate) ? .first : .fallback
+            },
+            didUseYouTubeCache: { [weak self] request in
+                if let candidate = self?.queueStreamCandidate(request) {
+                    streams.markCachedYouTube(candidate)
+                }
+            },
+            deferUntilStart: { [weak self] request in
+                guard let candidate = self?.queueStreamCandidate(request) else { return false }
+                return streams.router.needsPriorityLookup(for: candidate)
+            },
+            refreshYouTube: { videoID in try await streams.refreshYouTube(videoID) })
+    }
+
+    private func queueStreamCandidate(_ request: StreamRequest) -> Candidate? {
+        streamCandidates[request.id] ?? listening.current.flatMap { $0.id == request.id ? $0 : nil }
     }
 }

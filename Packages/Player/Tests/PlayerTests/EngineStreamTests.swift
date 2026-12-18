@@ -159,6 +159,81 @@ struct EngineStreamTests {
         await engine.settleEngine()
     }
 
+    @Test(arguments: [false, true])
+    func manualPriorityConsultsRouterBeforeCompleteYouTubeCache(offline: Bool) async throws {
+        let (paths, _) = try EngineFixtures.makeLibrary([])
+        let engine = PlayerEngine(paths: paths, savedTracks: .engine(nil, outputVolume: 0))
+        engine.nowPlayingSink = { _, _, _ in }
+        let store = StreamFixtures.store()
+        try store.entry(ByteKey(videoID: "ffvid", itag: "251"))
+            .ingest(Self.data, at: 0, length: Int64(Self.data.count))
+        engine.byteStore = store
+        var resolved = 0
+        var usedCache = false
+        engine.streamLinks = StreamLinks(resolve: { _ in
+            resolved += 1
+            if offline { throw URLError(.notConnectedToInternet) }
+            return StreamLink(url: StreamPlaybackTests.fixture, durationSeconds: 10, provider: .soundcloud)
+        }, forget: { _ in }, youtubeCache: { _ in .fallback }, didUseYouTubeCache: { _ in usedCache = true })
+        _ = await engine.play([.stream(StreamRequest(Self.item(bytes: nil)))], startAt: 0)
+        #expect(engine.failure == nil)
+        #expect(resolved == 1)
+        #expect(usedCache == offline)
+        #expect((engine.currentPlayerItem == nil) == offline)
+        engine.pause()
+        await engine.settleEngine()
+    }
+
+    @Test func priorityChangeDropsPreparedUpcomingStreamWithoutRestartingCurrentFile() async throws {
+        let (paths, tracks) = try EngineFixtures.makeLibrary([("current", 8, 48_000)])
+        let engine = makeEngine(paths, server: GatedServer(Self.data))
+        let store = try #require(engine.byteStore)
+        try store.entry(ByteKey(videoID: "ffvid", itag: "251"))
+            .ingest(Self.data, at: 0, length: Int64(Self.data.count))
+        var manual = false
+        var resolved = 0
+        engine.streamLinks = StreamLinks(resolve: { _ in
+            resolved += 1
+            return StreamLink(url: StreamPlaybackTests.fixture, durationSeconds: 10, provider: .soundcloud)
+        }, forget: { _ in }, youtubeCache: { _ in manual ? .fallback : .first }, deferUntilStart: { _ in manual })
+        let entries: [QueueEntry.Content] = [.track(tracks[0]), .stream(StreamRequest(Self.item(bytes: nil)))]
+        _ = await engine.play(entries, startAt: 0)
+        await wait(0.7) { false }
+        #expect(await engine.local?.plannedTokens.count == 2)
+        engine.sync()
+        let elapsed = engine.elapsedSeconds
+        manual = true
+        engine.streamRoutingChanged()
+        await engine.settleEngine()
+        engine.sync()
+        #expect(engine.current?.id == "current" && engine.elapsedSeconds >= elapsed - 0.1)
+        #expect(await engine.local?.plannedTokens.count == 1)
+        #expect(resolved == 0)
+        engine.next()
+        await wait(3) { engine.currentPlayerItem != nil }
+        #expect(engine.currentEntry?.isStream == true && engine.currentPlayerItem != nil)
+        #expect(resolved == 1)
+        engine.pause()
+        await engine.settleEngine()
+    }
+
+    @Test func queuePlayerDiscoversNextStreamWhenThePreviousTrackEnds() async throws {
+        let (paths, tracks) = try EngineFixtures.makeLibrary([("previous", 1.5, 48_000)])
+        let player = PlayerEngine(paths: paths)
+        player.nowPlayingSink = { _, _, _ in }
+        var resolved = 0
+        player.streamLinks = StreamLinks(resolve: { _ in
+            resolved += 1
+            return StreamLink(url: StreamPlaybackTests.fixture, durationSeconds: 10, provider: .soundcloud)
+        }, forget: { _ in }, deferUntilStart: { _ in true })
+        let entries: [QueueEntry.Content] = [.track(tracks[0]), .stream(StreamRequest(Self.item(bytes: nil)))]
+        _ = await player.play(entries, startAt: 0)
+        #expect(player.current?.id == "previous" && resolved == 0)
+        await wait(5) { player.currentIndex == 1 && player.isPlaying && resolved > 0 }
+        #expect(player.currentIndex == 1 && player.isPlaying && resolved == 1)
+        player.pause()
+    }
+
     /// У видео нет Opus (ссылка без записи) — прежний путь AVQueuePlayer, движок пуст.
     @Test func noOpusFallsBackToQueuePlayer() async throws {
         let (paths, _) = try EngineFixtures.makeLibrary([])
