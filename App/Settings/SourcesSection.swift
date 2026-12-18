@@ -124,6 +124,9 @@ struct SourcesSection: View {
             return app.sources.status.note(for: .soundcloud)
                 ?? "полные версии треков, AAC 160"
         }
+        if provider == .zaycev {
+            return app.sources.status.note(for: .zaycev) ?? "прослушивание без входа"
+        }
         if !preferences.isActive(provider) { return "нужен client_id — ниже" }
         return app.sources.status.note(for: provider)
     }

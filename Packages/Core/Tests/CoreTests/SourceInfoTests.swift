@@ -5,7 +5,7 @@ import Testing
 struct SourceInfoTests {
     @Test func providerRawValuesAreStable() {
         #expect(Provider.allCases.map(\.rawValue) == ["youtube", "bandcamp", "archive", "jamendo", "import", "mashup", "yandex",
-                                                       "soundcloud"])
+                                                       "soundcloud", "zaycev"])
     }
 
     @Test func passportRoundTripsThroughJSON() throws {

@@ -78,7 +78,7 @@ extension LibraryStore {
         guard let provider = Provider(rawValue: provider) else { return false }
         switch provider {
         case .youtube, .bandcamp, .archive, .jamendo, .yandex, .soundcloud: return true
-        case .fileImport, .mashup: return false
+        case .fileImport, .mashup, .zaycev: return false
         }
     }
 
@@ -92,6 +92,9 @@ extension LibraryStore {
             return "https://archive.org/details/\(identifier)"
         case .jamendo?: return "https://www.jamendo.com/track/\(providerID)"
         case .yandex?: return "https://music.yandex.ru/track/\(providerID)"
+        case .zaycev?:
+            guard let id = Int(providerID), id > 0 else { return nil }
+            return "https://zaycev.net/pages/\(id / 100)/\(id).shtml"
         case .soundcloud?:
             let path = providerID.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init)
             return path.map { "https://soundcloud.com/\($0)" }

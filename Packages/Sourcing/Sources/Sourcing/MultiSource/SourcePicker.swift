@@ -114,6 +114,8 @@ public struct SourcePicker: Sendable {
             SourceOffer(candidate: candidate, saveQuality: .yandexExpected, streamQuality: .yandexExpected)
         case .soundcloud:
             SourceOffer(candidate: candidate, saveQuality: .soundcloudExpected, streamQuality: .soundcloudExpected)
+        case .zaycev:
+            SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: SourceQuality(codec: .mp3, kbps: 0))
         case .fileImport, .mashup:
             SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: nil)
         }
