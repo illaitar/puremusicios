@@ -10,6 +10,27 @@ The reported case is ordinary playback with the screen locked, present since bui
 - A local release-optimized benchmark on Mac fed the same 1,000 stereo PCM buffers into the loudness meter three times. Median process CPU time was 0.4279 seconds before the change and 0.1136 seconds for the prototype. Integrated loudness and sample peak matched to nine decimal places on that input.
 - Instruments can record a Time Profiler trace of the device. Initial attempts to attach directly to the suspended app failed. The short probe does not establish CPU use during playback.
 
-## Verification still required
+## Short device trace
 
-Record three paired runs on the same iPhone in each scenario with the same playback route and charging state. Begin with a saved track, a locked screen, and downloads stopped. Then test a stream and saved playback during active downloads. Use equivalent optimized builds and verify the power trace, playback continuity, the pause/format-switch regression, and crash reports before installing build 33 as the update.
+The user switched verification to Mac while a 29.17-second iPhone trace was running. The recording was stopped and analyzed locally. Time Profiler attributed 26.009 weighted CPU seconds to the app process, including 23.331 seconds with JavaScriptCore at the top of the stack. The most frequent stack accounted for 17.337 sampled CPU seconds and symbolicated through `BackgroundHandoff.handOffOnce`, the full save resolver, and YouTubeKit 0.4.12's signature solver. The trace used installed debug build 32 and did not verify an empty download queue. It identifies a background hot path without establishing matched device power or idle playback cost.
+
+The handoff, its warm-up, and background URL refresh now use the validated cache or fast resolver. Jobs requiring the JavaScript fallback stay in the normal queue. An already rejected URL is held out of the handoff until the normal save attempt finishes. Stream analysis runs only for eligible upcoming transitions and is cancelled when those transitions are removed. Live cover analysis is scoped to an active cover. Under serious or critical thermal pressure, packing still measures loudness and peak and leaves optional beat and key analysis for later.
+
+## Mac results
+
+| Optimized Mac workload | Before | After |
+|---|---:|---:|
+| Full remux and loudness scan of a synthetic 180-second stereo Opus file, median of three runs | 0.68578 s CPU | 0.51139 s CPU |
+| Peak resident memory of the packing probe, three consecutive runs | 35.69 MiB | 35.56 MiB |
+
+Full packing used 25.4% less CPU. The output CAF matched byte for byte, and duration, integrated loudness, peak, and gain matched. The comparison used the same generated WebM input and Swift release configuration from base commit `e3eb15a` and the optimized implementation.
+
+The standalone optimized Player probe played the packed file through the normal local audio engine on Mac with the mixer muted and no UI, EQ processor, or transfers. Playback advanced in all three consecutive 12-second intervals. Median process CPU was 1.22% of one core, and peak RSS was 26.4 MiB. This is a measurement of the playback engine in isolation.
+
+Package checks on Mac passed 131 Packer tests, 228 Player tests, 47 Analysis and AnalysisStore tests, 427 Sourcing tests, 135 Downloader tests, and 503 Presentation tests. Player included the format switch after pause. Two existing timing tests failed while other builds and audio probes were running. Both passed in isolation, and the complete Player suite passed on the next isolated run.
+
+Scoped Crapper scores were 8.2 for the loudness scan and 7.0 for the transition selector. The resolver and the stream-analysis worker still score 12.0 and 10.1 respectively. Dryer flagged the pre-existing parallel title and identifier accessors in `QueueEntry`. Mutator killed both loudness mutations and both mutations of the background fallback condition.
+
+## Device verification deferred
+
+The signed Release candidate built locally with bundle version 33 and the existing bundle identifier. Signature verification succeeded on Mac. The matched iPhone CPU and power runs, confirmation of the reduction for the reported locked-screen scenario, and installation of build 33 await another device session. No device energy result was derived from the Mac benchmark.
