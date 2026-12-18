@@ -17,8 +17,8 @@ Start work on source code and tests only after the user explicitly approves this
 ## Execution
 
 - [x] Create the fork and development branch, install the four Swift skills, and keep the YouTubeKit update in a separate commit.
-- [ ] Receive explicit user approval before changing source code or tests.
-- [ ] Add a Swift Testing regression in Packages/Player/Tests/PlayerTests/LocalEngineTests.swift. Start a stereo 48 kHz clip, pause, switch to a mono 44.1 kHz clip, and switch back. Verify the new track starts at each step. Run the new test against build 31 sources before changing production code.
+- [x] Receive explicit user approval before changing source code or tests. Approved on 2026-12-18 with Mac-only verification.
+- [x] Add a Swift Testing regression in Packages/Player/Tests/PlayerTests/LocalEngineTests.swift. Start a stereo 48 kHz clip, pause, switch to a mono 44.1 kHz clip, and switch back. The unchanged engine terminated with Core Audio error -10868 during the test on Mac.
 - [ ] Change Packages/Player/Sources/Player/LocalEngine.swift so every format change stops the engine before making the first connection, including when playback is paused. An offline probe confirmed that a paused graph reinitialized the effect with 44.1 kHz input and 48 kHz output and that an explicit stop deferred initialization until both buses matched. Run the regression and the Player test suite, then write a detailed fix commit.
 - [ ] Run Crapper and Dryer on changed code and Mutator on the edited audio graph code. Use GPT-6.3 Astra to review the audio graph change and its regression coverage. Record results and baseline findings.
 - [ ] On Mac, verify the new engine starts playback, advances after a format change, and resumes after a pause. Record the checks in a separate verification commit.
