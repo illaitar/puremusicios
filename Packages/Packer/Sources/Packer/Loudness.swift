@@ -55,16 +55,32 @@ public final class LoudnessMeter {
         }
         precondition(count == channels, "число каналов сменилось посреди трека")
         let weight = channels == 1 ? 2.0 : 1.0
-        for i in 0..<Int(buffer.frameLength) {
+        let frameCount = Int(buffer.frameLength)
+        var offset = 0
+        while offset < frameCount {
+            // Держим фильтры в локальных переменных до конца участка 100-мс шага.
+            let span = min(Self.stepFrames - stepFill, frameCount - offset)
             var energy = 0.0
-            for c in 0..<channels {
-                let sample = data[c][i]
-                peak = max(peak, abs(sample))
-                let y = highPass[c].process(shelf[c].process(Double(sample)))
-                energy += y * y
+            var maxPeak = peak
+            for channel in 0..<channels {
+                let samples = data[channel]
+                var shelfFilter = shelf[channel]
+                var passFilter = highPass[channel]
+                var channelEnergy = 0.0
+                for index in offset..<(offset + span) {
+                    let sample = samples[index]
+                    maxPeak = max(maxPeak, abs(sample))
+                    let filtered = passFilter.process(shelfFilter.process(Double(sample)))
+                    channelEnergy += filtered * filtered
+                }
+                shelf[channel] = shelfFilter
+                highPass[channel] = passFilter
+                energy += channelEnergy
             }
+            peak = maxPeak
             stepSum += energy * weight
-            stepFill += 1
+            stepFill += span
+            offset += span
             if stepFill == Self.stepFrames {
                 steps.append(stepSum / Double(Self.stepFrames))
                 stepSum = 0
