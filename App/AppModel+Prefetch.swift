@@ -126,9 +126,9 @@ extension AppModel {
     /// Страница сверху стека текущей вкладки (или открытый «Плейлист дня»): её нескачанные строки по порядку.
     var focusPrefetch: [StreamRequest] {
         var candidates: [Candidate] = []
-        let top: Route? = switch tab {
-        case .search: searchPath.last
-        case .mine: minePath.last
+        let top: Route? = switch navigation.tab {
+        case .search: navigation.searchPath.last
+        case .mine: navigation.minePath.last
         case .home, .settings: nil
         }
         switch top?.screen {
@@ -139,7 +139,7 @@ extension AppModel {
         case .mine, .playlist, nil:
             break
         }
-        if tab == .home, showsDailyScreen { candidates = dailyStreams }
+        if navigation.tab == .home, showsDailyScreen { candidates = dailyStreams }
         return candidates.filter { $0.provider == .youtube && !isSaved($0) }.map(StreamRequest.init)
     }
 

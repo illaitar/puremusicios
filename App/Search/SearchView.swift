@@ -16,14 +16,14 @@ struct SearchView: View {
     @State private var clipboardHasLink = false
 
     var body: some View {
-        @Bindable var app = app
+        @Bindable var navigation = app.navigation
         @Bindable var search = app.search
         let top = search.top
         let hasTop = top.artist != nil || !top.albums.isEmpty || !top.tracks.isEmpty
         let videos = search.videos
         let isEmptyQuery = search.query.trimmingCharacters(in: .whitespaces).isEmpty
         let history = app.searchHistory.online
-        NavigationStack(path: $app.searchPath) {
+        NavigationStack(path: $navigation.searchPath) {
             List {
                 if isEmptyQuery && clipboardHasLink {
                     PasteLinkRow { text in search.query = text }
@@ -177,12 +177,12 @@ struct SearchView: View {
         case .track(let candidate):
             row(candidate)
         case .album(let browseID):
-            LinkAlbumRow(model: app.linkAlbum?.target == .browseID(browseID) ? app.linkAlbum : nil) {
+            LinkAlbumRow(model: app.navigation.linkAlbum?.target == .browseID(browseID) ? app.navigation.linkAlbum : nil) {
                 searchFocused = false
                 app.openLinkAlbum(browseID: browseID)
             }
         case .artist(let browseID):
-            LinkArtistRow(model: app.linkArtist?.target == .browseID(browseID, name: nil) ? app.linkArtist : nil) {
+            LinkArtistRow(model: app.navigation.linkArtist?.target == .browseID(browseID, name: nil) ? app.navigation.linkArtist : nil) {
                 searchFocused = false
                 app.openLinkArtist(browseID: browseID)
             }

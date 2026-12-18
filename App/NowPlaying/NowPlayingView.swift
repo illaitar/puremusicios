@@ -72,7 +72,7 @@ struct NowPlayingView: View {
         .trackMenu()
         // Удалили единственный трек — играть нечего, показывать тоже.
         .onChange(of: info == nil) { _, isEmpty in
-            if isEmpty { app.showsNowPlaying = false }
+            if isEmpty { app.navigation.showsNowPlaying = false }
         }
         // Ошибку удаления видели здесь — со шторкой она уходит, а не висит до следующего удаления.
         .onDisappear { app.clearDeleteError() }

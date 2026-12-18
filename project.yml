@@ -52,6 +52,9 @@ targets:
   Plastinka:
     type: application
     platform: iOS
+    scheme:
+      testTargets:
+        - PlastinkaTests
     sources:
       - path: App
       - path: Packages/Packer/Tests/PackerTests/Fixtures/opus251-10s.webm
@@ -174,3 +177,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PLASTINKA_BUNDLE_ID).controls
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
+  PlastinkaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: Plastinka
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES

@@ -18,7 +18,7 @@ struct NowPlayingTopBar: View {
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                app.showsNowPlaying = false
+                app.navigation.showsNowPlaying = false
             } label: {
                 SceneCircle(systemImage: "chevron.down")
             }

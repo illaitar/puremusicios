@@ -12,8 +12,8 @@ struct MineView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        @Bindable var app = app
-        NavigationStack(path: $app.minePath) {
+        @Bindable var navigation = app.navigation
+        NavigationStack(path: $navigation.minePath) {
             MineRoot()
                 .navigationTitle("Моё")
                 .navigationBarTitleDisplayMode(.inline)

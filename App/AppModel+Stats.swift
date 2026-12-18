@@ -99,15 +99,15 @@ extension AppModel {
     private var screenPlayContext: PlayContext? {
         let tab: PlayContextRules.Tab
         let top: Route?
-        switch self.tab {
+        switch navigation.tab {
         case .home: (tab, top) = (.home, nil)
-        case .search: (tab, top) = (.search, searchPath.last)
-        case .mine: (tab, top) = (.mine, minePath.last)
+        case .search: (tab, top) = (.search, navigation.searchPath.last)
+        case .mine: (tab, top) = (.mine, navigation.minePath.last)
         case .settings: (tab, top) = (.other, nil)
         }
         let queue = player.queue.map { $0.track?.id ?? "stream:\($0.slot)" }
         let shuffled = player.isShuffled || PlayContextRules.isShuffledLibrary(queue: queue, library: tracks.map(\.id))
-        return PlayContextRules.screenContext(tab: tab, page: top.flatMap(Self.statsPage), nowPlaying: showsNowPlaying,
+        return PlayContextRules.screenContext(tab: tab, page: top.flatMap(Self.statsPage), nowPlaying: navigation.showsNowPlaying,
                                               shuffled: shuffled)
     }
 

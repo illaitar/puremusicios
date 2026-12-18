@@ -11,11 +11,6 @@ import Recognizer
 import Settings
 import Sourcing
 
-/// Вкладки корня: нужны, чтобы «Альбом» из «Сейчас играет» переключал на «Поиск».
-enum AppTab: Hashable {
-    case home, search, mine, settings
-}
-
 /// Сборка зависимостей и маршруты: вкладка, «Сейчас играет», стеки «Поиска» и «Моё». Сохранения — SaveBoard,
 /// прослушка потоком — Listening, страницы — их модели (Presentation).
 @MainActor @Observable
@@ -136,21 +131,7 @@ final class AppModel {
     private var albumsError: String?
     /// Почему не удалился трек (свайп или меню трека).
     private(set) var deleteError: String?
-    var tab: AppTab = .mine   // приложение открывается на «Моё» (просьба пользователя 2026-12-08)
-    var showsNowPlaying = false
-    /// Стек «Поиска»: альбомы и исполнители. Убранная из стека страница гасит свою загрузку.
-    var searchPath: [Route] = [] {
-        didSet { Self.stopRemoved(from: oldValue, keeping: searchPath) }
-    }
-    /// Стек «Моё»: альбомы библиотеки, исполнители, альбомы из их страниц.
-    var minePath: [Route] = [] {
-        didSet { Self.stopRemoved(from: oldValue, keeping: minePath) }
-    }
-    /// Страницы последних ссылок из поиска: строка «По ссылке» показывает их, тап открывает ту же модель.
-    @ObservationIgnored private var linkAlbumRoute: Route?
-    @ObservationIgnored private var linkArtistRoute: Route?
-    private(set) var linkAlbum: AlbumModel?
-    private(set) var linkArtist: ArtistModel?
+    let navigation = AppNavigation()
 
     /// `store` уже открыт и подметён (`AppBoot.start`).
     init(paths: StoragePaths, store: LibraryStore, restored: RestoreOutcome = .none) {
@@ -448,142 +429,6 @@ final class AppModel {
     /// Свои файлы в библиотеку (кнопка «＋» в «Моё», «Открыть в Пластинке»).
     func importFiles(_ urls: [URL]) {
         importer.enqueue(urls)
-    }
-
-    // MARK: - Маршруты
-
-    /// Страница альбома поверх текущего стека («Моё» или «Поиск»).
-    func openAlbum(_ target: AlbumModel.Target) {
-        push(route(.album(AlbumModel(source: source, target: target))))
-    }
-
-    /// Страница исполнителя поверх текущего стека.
-    func openArtist(_ target: ArtistModel.Target) {
-        let model = ArtistModel(artists: source, albums: source, target: target, history: artistPopularity)
-        push(route(.artist(model)))
-    }
-
-    /// Альбом библиотеки: страница YouTube Music по его browseID (или поиском по названию и исполнителю).
-    func openLibraryAlbum(_ album: LibraryAlbum) {
-        let model = AlbumModel(source: source,
-                               target: .lookup(artist: album.artistName, title: album.title, browseID: album.browseID))
-        push(route(.libraryAlbum(album, model)))
-    }
-
-    /// Строка корня «Моё» → её экран в стеке «Моё».
-    func openMine(_ row: MineRow) {
-        tab = .mine
-        push(route(.mine(row)))
-    }
-
-    /// Плейлист → его экран в стеке «Моё».
-    func openPlaylist(_ id: String) {
-        tab = .mine
-        push(route(.playlist(id)))
-    }
-
-    /// Ссылка на альбом в поиске: страница альбома сразу. Та же ссылка ещё раз — та же модель.
-    func openLinkAlbum(browseID: String) {
-        let target = AlbumModel.Target.browseID(browseID)
-        if let linkAlbumRoute, linkAlbum?.target == target {
-            push(linkAlbumRoute)
-            return
-        }
-        let model = AlbumModel(source: source, target: target)
-        let route = route(.album(model), keepsLoading: true)
-        linkAlbumRoute = route
-        linkAlbum = model
-        push(route)
-    }
-
-    /// Ссылка на канал исполнителя: его страница сразу. Та же ссылка ещё раз — та же модель.
-    func openLinkArtist(browseID: String) {
-        let target = ArtistModel.Target.browseID(browseID, name: nil)
-        if let linkArtistRoute, linkArtist?.target == target {
-            push(linkArtistRoute)
-            return
-        }
-        let model = ArtistModel(artists: source, albums: source, target: target, history: artistPopularity)
-        let route = route(.artist(model), keepsLoading: true)
-        linkArtistRoute = route
-        linkArtist = model
-        push(route)
-    }
-
-    /// «Альбом «…»» потока из «⋯» в «Сейчас играет»: закрыть его и показать страницу альбома.
-    func showAlbum(artist: String?, title: String, browseID: String?) {
-        showsNowPlaying = false
-        openAlbum(.lookup(artist: artist, title: title, browseID: browseID))
-    }
-
-    /// «Альбом «…»» трека библиотеки: его альбом в «Моё» (работает и без связи); нет такого — поиском по названию.
-    func showAlbum(of track: LibraryTrack) {
-        showsNowPlaying = false
-        if let album = albums.first(where: { $0.id == track.albumID }) {
-            tab = .mine
-            openLibraryAlbum(album)
-        } else if let title = track.albumTitle {
-            openAlbum(.lookup(artist: track.artistName, title: title, browseID: nil))
-        }
-    }
-
-    /// «Исполнитель «…»»: закрыть «Сейчас играет» и показать страницу исполнителя.
-    func showArtist(_ target: ArtistModel.Target) {
-        showsNowPlaying = false
-        openArtist(target)
-    }
-
-    private func route(_ screen: Route.Screen, keepsLoading: Bool = false) -> Route {
-        Route(screen, keepsLoading: keepsLoading) { [weak self] screen in self?.learn(from: screen) }
-    }
-
-    /// В стек текущей вкладки: «Моё» — в его стек, иначе — в «Поиск». Та же страница сверху — второй раз не кладём.
-    private func push(_ route: Route) {
-        if tab == .mine {
-            guard minePath.last.map({ !$0.shows(same: route) }) ?? true else { return }
-            minePath.append(route)
-        } else {
-            tab = .search
-            guard searchPath.last.map({ !$0.shows(same: route) }) ?? true else { return }
-            searchPath.append(route)
-        }
-        route.start()
-    }
-
-    private static func stopRemoved(from old: [Route], keeping new: [Route]) {
-        let kept = Set(new)
-        for route in old where !kept.contains(route) { route.stop() }
-    }
-
-    /// Страница загрузилась: год и browseID альбомов библиотеки, которых в ней не было.
-    private func learn(from screen: Route.Screen) {
-        let refs: [AlbumRef]
-        switch screen {
-        case .album(let model), .libraryAlbum(_, let model):
-            guard case .loaded(let details) = model.state else { return }
-            var ref = details.ref
-            ref.year = ref.year ?? details.year
-            ref.artist = ref.artist ?? details.artist
-            refs = [ref]
-        case .artist(let model):
-            guard let page = model.page else { return }
-            refs = page.albums + page.singles
-        case .mine, .playlist: return
-        }
-        let notes = MineModel.annotations(for: albums, from: refs)
-        guard !notes.isEmpty else { return }
-        let store = self.store
-        let paths = self.paths
-        Task.detached(priority: .utility) {
-            for note in notes {
-                do {
-                    try store.annotateAlbum(id: note.albumID, browseID: note.browseID, year: note.year)
-                } catch {
-                    // Год и browseID — подсказка, а не данные трека: без них альбом просто без года.
-                    DebugLog.append("annotate \(note.albumID) failed: \(error)", paths: paths)
-                }
-            }
-        }
     }
 
     /// Обложка текущего трека грузится здесь, а не только из вида: мини-плеер живёт в `tabViewBottomAccessory`,
