@@ -78,8 +78,9 @@ public struct YouTubeResolver: Sendable {
     }
 
     /// Для сохранения: 251 → 250 (Opus) → 140 (AAC), как `YouTubeStreamPicker.pick`.
-    func saveStream(videoID: String, trace: FallbackTrace? = nil) async throws -> Resolution<ResolvedStream> {
-        try await run(videoID, trace: trace) { urls in
+    func saveStream(videoID: String, trace: FallbackTrace? = nil,
+                    allowYouTubeKit: Bool = true) async throws -> Resolution<ResolvedStream> {
+        try await run(videoID, trace: trace, allowYouTubeKit: allowYouTubeKit) { urls in
             guard let stream = YouTubeStreamPicker.pick(from: urls, videoID: videoID) else { throw SourceError.youtubeNoAudioStream }
             return (stream, stream.url)
         }
@@ -114,7 +115,7 @@ public struct YouTubeResolver: Sendable {
         }
     }
 
-    private func run<Value: Sendable>(_ videoID: String, trace: FallbackTrace?,
+    private func run<Value: Sendable>(_ videoID: String, trace: FallbackTrace?, allowYouTubeKit: Bool = true,
                                       select: @Sendable ([URL]) throws -> (Value, URL)) async throws -> Resolution<Value> {
         var reason: String?
         if let fast {
@@ -136,8 +137,10 @@ public struct YouTubeResolver: Sendable {
                     block.markBlocked()
                     throw SourceError.youtubeBlocked
                 }
+                if !allowYouTubeKit { throw error }
             }
         }
+        guard allowYouTubeKit else { throw SourceError.youtubeNoAudioStream }
         let urls: [URL]
         do {
             urls = try await streamURLs(videoID)

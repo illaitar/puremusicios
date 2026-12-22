@@ -9,10 +9,13 @@ public enum StreamAnalyzer {
     /// Анализ webm; временный CAF — в scratchDirectory, после анализа удаляется.
     public static func analyze(webm: URL, scratchDirectory: URL, isCancelled: () -> Bool = { false }) throws
         -> TrackAnalysis {
+        if isCancelled() { throw AnalysisError.cancelled }
         try FileManager.default.createDirectory(at: scratchDirectory, withIntermediateDirectories: true)
         let caf = scratchDirectory.appending(path: "\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: caf) }
-        try CAFWriter.writeOpus(WebMOpusDemuxer.demux(url: webm), to: caf)
+        let packets = try WebMOpusDemuxer.demux(url: webm)
+        if isCancelled() { throw AnalysisError.cancelled }
+        try CAFWriter.writeOpus(packets, to: caf)
         return try AudioAnalyzer.analyze(url: caf, isCancelled: isCancelled)
     }
 }

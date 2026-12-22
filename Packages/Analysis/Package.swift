@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 /// Анализ трека (спека миксапов §3.1): свой DSP на C (`CAnalysis`), модель и кодек (`Analysis`, без GRDB),

@@ -8,98 +8,18 @@ import Presentation
 import Settings
 import Synchronization
 
-/// Флажок отмены фонового прохода (экспорт, импорт): ставится с главного потока, читается из фона между файлами.
-final class BackupCancel: Sendable {
-    private let flag = Mutex(false)
-    func cancel() { flag.withLock { $0 = true } }
-    var isCancelled: Bool { flag.withLock { $0 } }
-}
-
-/// План 23: состояние экранов «Экспорт библиотеки» и «Импорт». Работа — в `AppModel+Backup`.
-@MainActor @Observable
-final class BackupModel {
-    enum ExportState {
-        case idle
-        case running(BackupProgress)
-        /// Папка копии во временной папке приложения (Caches/Export), её размер.
-        case done(folder: URL, bytes: Int64)
-        case failed(String)
-    }
-
-    enum ZipState {
-        case none
-        case making
-        case ready(URL, bytes: Int64)
-        case failed(String)
-    }
-
-    struct Preview {
-        var package: BackupPackage
-        var summary: ImportSummary
-        /// Что изменится в настройках; nil — в копии их нет.
-        var settings: SettingsBackup.Diff?
-        /// Почему эквалайзер или настройки копии не применятся (честно, до импорта).
-        var notes: [String]
-    }
-
-    struct Outcome {
-        var report: ImportReport
-        /// Что применилось помимо библиотеки (настройки, эквалайзер, стили миксапов) и что нет.
-        var notes: [String]
-    }
-
-    enum ImportState {
-        case idle
-        case opening
-        case preview(Preview)
-        case running(BackupProgress)
-        case done(Outcome)
-        case failed(String)
-    }
-
-    var estimate: BackupEstimate?
-    var estimateError: String?
-    /// Свободно на телефоне (для «Полного»).
-    var freeBytes: Int64?
-    var export: ExportState = .idle
-    var zip: ZipState = .none
-    /// Итог «Сохранить в Файлы».
-    var exportMessage: String?
-    var importState: ImportState = .idle
-    var mode: ImportMode = .merge
-
-    @ObservationIgnored var cancel = BackupCancel()
-    @ObservationIgnored var task: Task<Void, Never>?
-    /// Выбранный в «Файлах» адрес с открытым доступом (папка копии читается, пока идёт импорт).
-    @ObservationIgnored var scopedURL: URL?
-    /// Распакованный архив (Caches/Import/<id>).
-    @ObservationIgnored var scratch: URL?
-
-    var isBusy: Bool { task != nil }
-
-    func exportProgress(_ progress: BackupProgress) {
-        if case .running = export { export = .running(progress) }
-    }
-
-    func importProgress(_ progress: BackupProgress) {
-        if case .running = importState { importState = .running(progress) }
-    }
-
-    /// Текст сбоя копии: свои ошибки — своими словами, остальное — «что не вышло: причина».
-    nonisolated static func describe(_ error: Error, failed action: String) -> String {
-        if let backup = error as? BackupError { return backup.messageRU }
-        return ErrorText.describe(error, failed: action)
-    }
-}
-
 extension AppModel {
     /// Раздел копии: стили миксапов (план 24, файлы `MashupStyles/<id>.json`).
     static let mashupStylesSection = "mashupStyles"
     /// Раздел копии: строки других источников, ведущие к трекам библиотеки (`SourceAliases`, ✓ в поиске).
     static let sourceAliasesSection = "sourceAliases"
 
-    private var exportDirectory: URL { paths.caches.appending(path: "Export", directoryHint: .isDirectory) }
-    private var importDirectory: URL { paths.caches.appending(path: "Import", directoryHint: .isDirectory) }
+    private var exportDirectory: URL {
+        paths.caches.appending(path: "Export", directoryHint: .isDirectory)
+    }
+    private var importDirectory: URL {
+        paths.caches.appending(path: "Import", directoryHint: .isDirectory)
+    }
 
     // MARK: - Экспорт
 
@@ -109,8 +29,10 @@ extension AppModel {
         let paths = self.paths
         do {
             let (estimate, free) = try await Task.detached(priority: .userInitiated) {
-                let free = try? paths.documents.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                    .volumeAvailableCapacityForImportantUsage
+                let free = try? paths.documents.resourceValues(forKeys: [
+                    .volumeAvailableCapacityForImportantUsageKey
+                ])
+                .volumeAvailableCapacityForImportantUsage
                 return (try LibraryExporter.estimate(store: store), free)
             }.value
             backup.estimate = estimate
@@ -146,15 +68,19 @@ extension AppModel {
         model.zip = .none
         model.exportMessage = nil
         model.task = Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(URL, Int64), Error> in
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> Result<(URL, Int64), Error> in
                 Result {
                     // Прежняя подготовленная копия (и её архив) — прочь: место телефона.
                     try? FileManager.default.removeItem(at: directory)
                     let folder = try LibraryExporter.export(
-                        store: store, level: level, into: directory, appVersion: version, appBuild: build,
+                        store: store, level: level, into: directory, appVersion: version,
+                        appBuild: build,
                         settings: settingsValue, equalizer: equalizerValue, sections: sections,
                         isCancelled: { cancel.isCancelled },
-                        progress: { progress in Task { @MainActor in model.exportProgress(progress) } })
+                        progress: { progress in
+                            Task { @MainActor in model.exportProgress(progress) }
+                        })
                     return (folder, Self.folderSize(folder))
                 }
             }.value
@@ -163,7 +89,8 @@ extension AppModel {
             case .success(let (folder, bytes)):
                 model.export = .done(folder: folder, bytes: bytes)
             case .failure(let error):
-                model.export = error as? BackupError == .cancelled
+                model.export =
+                    error as? BackupError == .cancelled
                     ? .idle : .failed(BackupModel.describe(error, failed: "Копия не сделана"))
             }
         }
@@ -174,20 +101,24 @@ extension AppModel {
         guard case .done(let folder, _) = backup.export, !backup.isBusy else { return }
         if case .making = backup.zip { return }
         let model = backup
-        let target = folder.deletingLastPathComponent().appending(path: folder.lastPathComponent + ".zip")
+        let target = folder.deletingLastPathComponent().appending(
+            path: folder.lastPathComponent + ".zip")
         model.zip = .making
         model.task = Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<Int64, Error> in
+            let result = await Task.detached(priority: .userInitiated) {
+                () -> Result<Int64, Error> in
                 Result {
                     try BackupZip.zip(folder: folder, to: target)
-                    let attributes = try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))
+                    let attributes = try FileManager.default.attributesOfItem(
+                        atPath: target.path(percentEncoded: false))
                     return (attributes[.size] as? NSNumber)?.int64Value ?? 0
                 }
             }.value
             model.task = nil
             switch result {
             case .success(let bytes): model.zip = .ready(target, bytes: bytes)
-            case .failure(let error): model.zip = .failed(BackupModel.describe(error, failed: "Архив не собрался"))
+            case .failure(let error):
+                model.zip = .failed(BackupModel.describe(error, failed: "Архив не собрался"))
             }
         }
     }
@@ -219,7 +150,9 @@ extension AppModel {
     private func backupSections() throws -> [String: BackupValue] {
         var sections: [String: BackupValue] = [:]
         let styleStore = mashups.styleStore
-        let files = (try? FileManager.default.contentsOfDirectory(at: styleStore.directory, includingPropertiesForKeys: nil))
+        let files =
+            (try? FileManager.default.contentsOfDirectory(
+                at: styleStore.directory, includingPropertiesForKeys: nil))
             ?? []
         var styles: [String: BackupValue] = [:]
         for file in files where file.pathExtension == "json" {
@@ -240,9 +173,11 @@ extension AppModel {
     nonisolated private static func folderSize(_ folder: URL) -> Int64 {
         var total: Int64 = 0
         let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
-        let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
+        let enumerator = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: Array(keys))
         while let url = enumerator?.nextObject() as? URL {
-            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true
+            else { continue }
             total += Int64(values.fileSize ?? 0)
         }
         return total
@@ -256,7 +191,8 @@ extension AppModel {
         closeImport()
         let model = backup
         if url.startAccessingSecurityScopedResource() { model.scopedURL = url }
-        let scratch = importDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let scratch = importDirectory.appending(
+            path: UUID().uuidString, directoryHint: .isDirectory)
         model.scratch = scratch
         model.importState = .opening
         model.task = Task {
@@ -268,7 +204,8 @@ extension AppModel {
             case .success(let package):
                 await previewBackup(package)
             case .failure(let error):
-                model.importState = .failed(BackupModel.describe(error, failed: "Копия не открылась"))
+                model.importState = .failed(
+                    BackupModel.describe(error, failed: "Копия не открылась"))
                 closeImportAccess()
             }
         }
@@ -303,8 +240,10 @@ extension AppModel {
                 }
             }
             if let note = equalizerNote(package.backup) { notes.append(note) }
-            model.importState = .preview(BackupModel.Preview(package: package, summary: summary, settings: diff,
-                                                             notes: notes))
+            model.importState = .preview(
+                BackupModel.Preview(
+                    package: package, summary: summary, settings: diff,
+                    notes: notes))
         case .failure(let error):
             model.importState = .failed(BackupModel.describe(error, failed: "Копия не читается"))
             closeImportAccess()
@@ -322,8 +261,11 @@ extension AppModel {
         model.task = Task {
             let result = await Task.detached(priority: .userInitiated) {
                 Result {
-                    try store.importBackup(package, mode: mode, isCancelled: { cancel.isCancelled },
-                                           progress: { progress in Task { @MainActor in model.importProgress(progress) } })
+                    try store.importBackup(
+                        package, mode: mode, isCancelled: { cancel.isCancelled },
+                        progress: { progress in
+                            Task { @MainActor in model.importProgress(progress) }
+                        })
                 }
             }.value
             switch result {
@@ -338,13 +280,14 @@ extension AppModel {
                 await follows.load()
                 await storage.refreshSnapshots()
                 await stats.refresh(force: true)
-                runSquareCovers()           // обложки из копии могли быть кадрами 16:9
+                runSquareCovers()  // обложки из копии могли быть кадрами 16:9
             case .failure(let error):
                 model.task = nil
                 if error as? BackupError == .cancelled {
                     model.importState = .preview(preview)
                 } else {
-                    model.importState = .failed(BackupModel.describe(error, failed: "Импорт не вышел, библиотека как была"))
+                    model.importState = .failed(
+                        BackupModel.describe(error, failed: "Импорт не вышел, библиотека как была"))
                     closeImportAccess()
                 }
             }
@@ -399,9 +342,13 @@ extension AppModel {
             do {
                 let document = try EQStore.decodeBackup(value.jsonData())
                 eq.restore(replacing ? document : eq.document.merging(document))
-                notes.append(replacing ? "Эквалайзер — как в копии" : "Эквалайзер: профили и выходы из копии добавлены")
+                notes.append(
+                    replacing
+                        ? "Эквалайзер — как в копии"
+                        : "Эквалайзер: профили и выходы из копии добавлены")
             } catch EQBackupError.newerSchema {
-                notes.append("Эквалайзер в копии из более новой версии приложения — оставлен как был")
+                notes.append(
+                    "Эквалайзер в копии из более новой версии приложения — оставлен как был")
             } catch {
                 notes.append(BackupModel.describe(error, failed: "Эквалайзер не применился"))
             }
@@ -411,7 +358,11 @@ extension AppModel {
             var failed = 0
             for (projectID, value) in projects {
                 guard let data = try? value.jsonData(),
-                      let styles = try? JSONDecoder().decode(MashupStyles.self, from: data) else { failed += 1; continue }
+                    let styles = try? JSONDecoder().decode(MashupStyles.self, from: data)
+                else {
+                    failed += 1
+                    continue
+                }
                 // «Объединить»: свой стиль проекта не перетирается.
                 guard replacing || styleStore.styles(projectID: projectID).isEmpty else { continue }
                 if (try? styleStore.save(styles, projectID: projectID)) == nil { failed += 1 }
@@ -421,7 +372,8 @@ extension AppModel {
         if case .object(let pairs)? = copy.sections[Self.sourceAliasesSection] {
             let aliases = sources.aliases
             for (key, value) in pairs {
-                guard let target = value.stringValue, replacing || aliases.target(of: key) == nil else { continue }
+                guard let target = value.stringValue, replacing || aliases.target(of: key) == nil
+                else { continue }
                 aliases.set(key, to: target)
             }
         }

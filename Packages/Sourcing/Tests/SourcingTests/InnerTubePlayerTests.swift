@@ -231,6 +231,30 @@ struct FastPathResolverTests {
         #expect(calls.slowCount == 0)
     }
 
+    @Test func backgroundHandoffDoesNotRunYouTubeKitAfterFailedProbe() async throws {
+        let calls = Calls()
+        let source = YouTubeSource(resolver: Self.resolver(calls, probeStatus: 403))
+
+        await #expect(throws: FastPathError.probe(403)) {
+            try await source.backgroundBytes(providerID: "x")
+        }
+        #expect(calls.slowCount == 0)
+
+        let saved = try await source.resolve(providerID: "x")
+        #expect(saved.url == U.opus)
+        #expect(calls.slowCount == 1)
+    }
+
+    @Test func backgroundHandoffStillReturnsAValidatedOpusLink() async throws {
+        let calls = Calls()
+        let source = YouTubeSource(resolver: Self.resolver(calls))
+
+        let bytes = try await source.backgroundBytes(providerID: "x")
+        #expect(bytes?.link.url == Self.fastOpus)
+        #expect(calls.probed.withLock { $0 } == [Self.fastOpus])
+        #expect(calls.slowCount == 0)
+    }
+
     @Test(arguments: [
         (FastPathError.status("LOGIN_REQUIRED") as any Error, "status-LOGIN_REQUIRED"),
         (FastPathError.http(500), "http-500"),

@@ -19,7 +19,7 @@ private struct ShazamSheetHost: ViewModifier {
         let shazam = app.shazam
         content
             .sheet(isPresented: Binding(
-                get: { (shazam.phase != .idle || shazam.showsHistory) && !app.showsNowPlaying },
+                get: { (shazam.phase != .idle || shazam.showsHistory) && !app.navigation.showsNowPlaying },
                 set: { shown in
                     guard !shown else { return }
                     shazam.dismiss()                    // смахнули «Слушаю…» — то же, что «Отмена»
@@ -35,8 +35,8 @@ private struct ShazamSheetHost: ViewModifier {
     private func take() {
         guard launch.pending, scenePhase == .active else { return }
         launch.pending = false
-        let covered = app.showsNowPlaying || app.eq.showsScreen
-        app.showsNowPlaying = false
+        let covered = app.navigation.showsNowPlaying || app.eq.showsScreen
+        app.navigation.showsNowPlaying = false
         app.eq.showsScreen = false
         let shazam = app.shazam
         guard covered else {

@@ -28,6 +28,6 @@ struct YandexNotFoundView: View {
 
     private func find(_ track: YandexTrack) {
         app.search.query = YandexMatcher.query(track)
-        app.tab = .search
+        app.navigation.tab = .search
     }
 }

@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "Sourcing", targets: ["Sourcing"])],
     dependencies: [
         .package(path: "../Core"),
-        .package(url: "https://github.com/alexeichhorn/YouTubeKit", exact: "0.4.11"),
+        .package(url: "https://github.com/alexeichhorn/YouTubeKit", exact: "0.4.12"),
     ],
     targets: [
         .target(name: "Sourcing", dependencies: [

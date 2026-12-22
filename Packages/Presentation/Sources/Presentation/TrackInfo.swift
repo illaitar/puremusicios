@@ -42,6 +42,7 @@ public enum TrackInfo {
         case .jamendo: "Jamendo"
         case .yandex: "Яндекс Музыка"
         case .soundcloud: "SoundCloud"
+        case .zaycev: "Zaycev.net"
         case .fileImport: "Импорт файла"
         case .mashup: "Миксап"
         }

@@ -27,6 +27,7 @@ public final class BackgroundHandoff {
     @ObservationIgnored private let jobs: DownloadJobs
     @ObservationIgnored private let fetcher: BackgroundFetcher
     @ObservationIgnored private let live: @Sendable (String) -> ByteSource?
+    @ObservationIgnored private let allowsLookahead: @Sendable () -> Bool
     @ObservationIgnored private let resolve: @Sendable (Candidate) async throws -> ByteSource?
     /// Идущая отдача; позвали во время неё — её флаги складываются с новыми, и она делает ещё круг.
     @ObservationIgnored private var current: Task<Void, Never>?
@@ -37,12 +38,14 @@ public final class BackgroundHandoff {
     /// live — живая ссылка видео из хранилища; resolve — ссылка Opus строки (nil — Opus нет, фон не возьмёт).
     public init(store: LibraryStore, board: SaveBoard, jobs: DownloadJobs, fetcher: BackgroundFetcher,
                 live: @escaping @Sendable (String) -> ByteSource?,
+                allowsLookahead: @escaping @Sendable () -> Bool = { true },
                 resolve: @escaping @Sendable (Candidate) async throws -> ByteSource?) {
         self.store = store
         self.board = board
         self.jobs = jobs
         self.fetcher = fetcher
         self.live = live
+        self.allowsLookahead = allowsLookahead
         self.resolve = resolve
         let previous = board.onFinish
         board.onFinish = { [weak self] id, outcome in
@@ -85,13 +88,13 @@ public final class BackgroundHandoff {
     /// На переднем плане, заранее: ссылки ближайших задач очереди — в их записи. Отдача при уходе с экрана тогда
     /// мгновенна и не из фона, а сохранение берёт ту же ссылку без второго resolve.
     public func warmLinks() async {
-        guard !warming, !jobs.paused, !jobs.isYouTubeBlocked else { return }   // пауза сети YouTube: ссылки заранее — не ходим
+        guard !warming, !jobs.paused, !jobs.isYouTubeBlocked, allowsLookahead() else { return }
         warming = true
         defer { warming = false }
         let peeked = await perform { try $0.peekDownloadJobs(limit: Self.lookahead) } ?? []
         for candidate in peeked.map(\.candidate) where candidate.provider == .youtube {
-            guard !jobs.paused, !board.isSaved(candidate), live(candidate.providerID) == nil,
-                  let source = try? await resolve(candidate) else { continue }
+            guard !jobs.paused, !board.isSaved(candidate), allowsLookahead(), live(candidate.providerID) == nil,
+                  let source = try? await resolve(candidate), allowsLookahead() else { continue }
             fetcher.remember(source)
         }
     }
@@ -124,24 +127,26 @@ public final class BackgroundHandoff {
     /// упаковки) не в счёт, иначе цепочка фона встала бы на них.
     private func handOffOnce(lookahead: Bool, resolve allowResolve: Bool) async {
         let running = board.active.filter { $0.provider == .youtube }
-        let peeked = lookahead ? await perform { try $0.peekDownloadJobs(limit: Self.lookahead * 3) } ?? [] : []
+        let peeked = lookahead && allowsLookahead()
+            ? await perform { try $0.peekDownloadJobs(limit: Self.lookahead * 3) } ?? [] : []
         let queued = peeked.map(\.candidate).filter { $0.provider == .youtube }
         var seen: Set<String> = []
         var handed = 0
-        let inFlight = fetcher.snapshot.inFlight
+        let snapshot = fetcher.snapshot
         for (index, candidate) in (running + queued).enumerated() where seen.insert(candidate.id).inserted {
             let fromQueue = index >= running.count
             if fromQueue, handed >= Self.lookahead { break }
-            guard !board.isSaved(candidate), !jobs.paused else { continue }
-            if inFlight.contains(candidate.id) {
+            // Ссылка может оставаться живой по сроку даже после 403. Эту задачу заберёт обычная очередь.
+            guard !board.isSaved(candidate), !jobs.paused, snapshot.failures[candidate.id] != .linkExpired else { continue }
+            if snapshot.inFlight.contains(candidate.id) {
                 if fromQueue { handed += 1 }
                 continue
             }
             var source = live(candidate.providerID)
-            if source == nil, allowResolve, !(fromQueue && jobs.isYouTubeBlocked) {
+            if source == nil, allowResolve, allowsLookahead(), !(fromQueue && jobs.isYouTubeBlocked) {
                 source = try? await resolve(candidate)       // не вышло — возьмёт обычный путь на переднем плане
             }
-            guard let source, !jobs.paused else { continue }
+            guard let source, !jobs.paused, !fromQueue || allowsLookahead() else { continue }
             if await fetcher.enqueue(source, candidateID: candidate.id) > 0, fromQueue { handed += 1 }
         }
     }

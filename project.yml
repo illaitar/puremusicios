@@ -11,7 +11,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.2"
-    CURRENT_PROJECT_VERSION: "30"
+    CURRENT_PROJECT_VERSION: "33"
 packages:
   Core:
     path: Packages/Core
@@ -19,7 +19,7 @@ packages:
     path: Packages/Packer
   YouTubeKit:
     url: https://github.com/alexeichhorn/YouTubeKit
-    exactVersion: 0.4.11
+    exactVersion: 0.4.12
   Sourcing:
     path: Packages/Sourcing
   Downloader:
@@ -52,6 +52,9 @@ targets:
   Plastinka:
     type: application
     platform: iOS
+    scheme:
+      testTargets:
+        - PlastinkaTests
     sources:
       - path: App
       - path: Packages/Packer/Tests/PackerTests/Fixtures/opus251-10s.webm
@@ -142,6 +145,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PLASTINKA_BUNDLE_ID)
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
+        # Открытый toolchain Swift требует явного включения оверлея PhotosUI для SwiftUI.
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xfrontend -enable-cross-import-overlays"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Акцент — жёлтый значка (#FFD60A). Приложение только тёмное (UIUserInterfaceStyle: Dark), светлого варианта нет.
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -172,3 +177,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(PLASTINKA_BUNDLE_ID).controls
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
+  PlastinkaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: Plastinka
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES

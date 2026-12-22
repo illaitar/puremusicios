@@ -75,6 +75,18 @@ struct DownloadQueueTests {
         #expect(try store.allTracks().count == 1)
     }
 
+    @Test(arguments: [ProcessInfo.ThermalState.serious, .critical])
+    func highThermalPressureDefersOnlyTrackAnalysis(_ state: ProcessInfo.ThermalState) async throws {
+        let raw = try Data(contentsOf: PackerFixture.url("opus251-10s.webm"))
+        let (queue, store) = try makeQueue(raw: raw, thermalState: { state })
+        let states = await collect(await queue.save(.kino))
+        let id = try #require(try store.trackID(provider: .youtube, providerID: "xK3pQ9mZ2aB"))
+        #expect(states.last == .done(trackID: id))
+        #expect(try store.currentAnalysis(trackID: id) == nil)
+        #expect(try store.analysisBacklogCount() == 1)
+        #expect(try store.allTracks().first?.peakDB != nil)
+    }
+
     @Test func extractionFailureIsReported() async throws {
         let (queue, store) = try makeQueue(raw: Data(), error: .youtubeExtraction("signature"))
         #expect(await collect(await queue.save(.kino)) == [.resolving, .failed(.youtubeExtraction)])

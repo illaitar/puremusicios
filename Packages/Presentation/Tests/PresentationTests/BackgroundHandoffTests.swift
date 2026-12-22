@@ -55,7 +55,8 @@ struct BackgroundHandoffTests {
 
     /// noOpus — строки без Opus (resolve отдаёт nil); live — у этих видео живая ссылка в хранилище; fresh — обновление
     /// ссылки удаётся.
-    func rig(noOpus: Set<String> = [], live: Set<String> = [], fresh: Bool = true) throws -> Rig {
+    func rig(noOpus: Set<String> = [], live: Set<String> = [], fresh: Bool = true,
+             allowsLookahead: @escaping @Sendable () -> Bool = { true }) throws -> Rig {
         let store = try LibraryStore(paths: StoragePaths(root: TempFiles.url("handoff")))
         let fake = FakeDownloads()
         let board = SaveBoard(downloads: fake.downloads)
@@ -72,6 +73,7 @@ struct BackgroundHandoffTests {
         let resolved = Resolved()
         let handoff = BackgroundHandoff(store: store, board: board, jobs: jobs, fetcher: fetcher,
                                         live: { bytes.live(videoID: $0) },
+                                        allowsLookahead: allowsLookahead,
                                         resolve: { candidate in
                                             resolved.add(candidate.providerID)
                                             return noOpus.contains(candidate.providerID) ? nil : Self.source(candidate.providerID)
@@ -79,6 +81,20 @@ struct BackgroundHandoffTests {
         for id in live { fetcher.remember(Self.source(id)) }
         return Rig(store: store, fake: fake, board: board, jobs: jobs, net: net, fetcher: fetcher, handoff: handoff,
                    resolved: resolved, bytes: bytes, lists: lists)
+    }
+
+    @Test func disabledYouTubeLookaheadKeepsPendingJobsAndAvoidsNewTransfers() async throws {
+        let allowed = Mutex(false)
+        let r = try rig(live: ["cached"], allowsLookahead: { allowed.withLock { $0 } })
+        try seed(r, "cached", minutes: 0)
+        try seed(r, "fresh", minutes: 1)
+        await r.handoff.warmLinks()
+        await r.handoff.handOff()
+        #expect(r.resolved.all.isEmpty && r.net.tickets.isEmpty)
+        #expect(try r.store.downloadJobCounts().queued == 2)
+        allowed.withLock { $0 = true }
+        await r.handoff.handOff()
+        #expect(Set(r.net.tickets.map(\.key.videoID)) == ["cached", "fresh"])
     }
 
     func seed(_ r: Rig, _ id: String, minutes: Double) throws {
@@ -237,6 +253,9 @@ struct BackgroundHandoffTests {
                                                 file: try pieceFile()))
         #expect(await eventually { r.handoff.failedCount == 1 })
         #expect(r.handoff.lastFailure == "Ссылка YouTube истекла — докачаю, когда откроешь приложение")
+        await r.handoff.handOff()
+        #expect(r.net.descriptions == [description])
+        #expect(r.handoff.failedCount == 1)
         r.fake.send("a", .done(trackID: "t1"), finish: true)
         #expect(await eventually { r.handoff.failedCount == 0 && r.handoff.lastFailure == nil })
     }

@@ -160,6 +160,7 @@ public actor DownloadQueue {
     let podcastPolicy: @Sendable () -> PodcastPolicy
     let resolveTimeout: Double
     let maxConcurrent: Int
+    let thermalState: @Sendable () -> ProcessInfo.ThermalState
     /// Только для тестов: между упаковкой и проверкой отмены (отмена посреди pack).
     let afterPack: @Sendable () async -> Void
     /// План 19: общее хранилище байтов потоков (YouTube). nil — прежний `StreamFetcher`.
@@ -213,16 +214,18 @@ public actor DownloadQueue {
     init(source: any MusicSource, store: LibraryStore, covers: CoverStore, fetcher: StreamFetcher,
          imageTransport: @escaping StreamFetcher.Transport, step: QualityStep, resolveTimeout: Double,
          maxConcurrent: Int, afterPack: @escaping @Sendable () async -> Void, bytes: ByteStore? = nil,
-         podcastPolicy: @escaping @Sendable () -> PodcastPolicy = { PodcastPolicy.stored() }) {
+         podcastPolicy: @escaping @Sendable () -> PodcastPolicy = { PodcastPolicy.stored() },
+         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }) {
         self.init(source: source, store: store, covers: covers, fetcher: fetcher, imageTransport: imageTransport,
                   stepSource: { step }, resolveTimeout: resolveTimeout, maxConcurrent: maxConcurrent,
-                  afterPack: afterPack, bytes: bytes, podcastPolicy: podcastPolicy)
+                  afterPack: afterPack, bytes: bytes, podcastPolicy: podcastPolicy, thermalState: thermalState)
     }
 
     init(source: any MusicSource, store: LibraryStore, covers: CoverStore, fetcher: StreamFetcher,
          imageTransport: @escaping StreamFetcher.Transport, stepSource: @escaping @Sendable () -> QualityStep,
          resolveTimeout: Double, maxConcurrent: Int, afterPack: @escaping @Sendable () async -> Void,
-         bytes: ByteStore? = nil, podcastPolicy: @escaping @Sendable () -> PodcastPolicy = { PodcastPolicy.stored() }) {
+         bytes: ByteStore? = nil, podcastPolicy: @escaping @Sendable () -> PodcastPolicy = { PodcastPolicy.stored() },
+         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }) {
         self.source = source
         self.store = store
         self.covers = covers
@@ -234,6 +237,15 @@ public actor DownloadQueue {
         self.afterPack = afterPack
         self.bytes = bytes
         self.podcastPolicy = podcastPolicy
+        self.thermalState = thermalState
+    }
+
+    private static func canAnalyzeWhilePacking(_ state: ProcessInfo.ThermalState) -> Bool {
+        switch state {
+        case .nominal, .fair: true
+        case .serious, .critical: false
+        @unknown default: false
+        }
     }
 
     /// Состояния одной задачи; поток заканчивается после .done, .failed или .cancelled.
@@ -457,12 +469,15 @@ public actor DownloadQueue {
         let analysis: TrackAnalysis?
         do {
             let source = stream.source
+            let thermalState = self.thermalState
             // Анализ (темп, доли, тональность) — с того же прохода PCM, что и громкость (спека миксапов §3.3).
             // План 05 (в плане 19): «Остановить» обрывает и упаковку — между кусками PCM, файл удаляется.
             let stop = CancelFlag()
             (packed, analysis) = try await withTaskCancellationHandler {
                 try await Offload.run {
-                    let analyzer = packsAsPodcast ? nil : AudioAnalyzer()
+                    // При нагреве громкость сохраняется, а анализ для переходов сделает догон.
+                    let shouldAnalyze = !packsAsPodcast && Self.canAnalyzeWhilePacking(thermalState())
+                    let analyzer = shouldAnalyze ? AudioAnalyzer() : nil
                     let packed = try Packer().pack(raw: raw, source: source, step: step, outputBase: outputBase,
                                                    observer: analyzer, isCancelled: { stop.isSet })
                     return (packed, try? analyzer?.finish())

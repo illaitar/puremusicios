@@ -72,8 +72,8 @@ private struct AddedShelf: View {
                     Text("Недавно добавленные").font(.title3.bold())
                     Spacer()
                     Button("Все") {
-                        app.minePath = []
-                        app.tab = .mine
+                        app.navigation.minePath = []
+                        app.navigation.tab = .mine
                     }
                     .font(.subheadline)
                 }
@@ -99,7 +99,7 @@ private struct AddedShelf: View {
     private func open(_ item: RecentItem) {
         switch item {
         case .album(let album):
-            app.tab = .mine
+            app.navigation.tab = .mine
             app.openLibraryAlbum(album)
         case .track(let track):
             if let index = app.tracks.firstIndex(where: { $0.id == track.id }) {

@@ -27,27 +27,48 @@ public struct SourcePicker: Sendable {
     }
 
     /// Предложения в порядке попыток; пустым не бывает: нечего пробовать — честная причина (`SourceAccessError`).
-    public func attempts(for display: Candidate) async throws -> [SourceOffer] {
-        let prefs = preferences.current
+    public func attempts(for display: Candidate, preferences snapshot: SourcePreferences? = nil) async throws -> [SourceOffer] {
+        let prefs = snapshot ?? preferences.current
         let known = book.offers(for: display.id)
-        let offers = known ?? [Self.assumed(display)]
+        let offers = known ?? [Self.initialSaveAttempt(display)]
         var usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
-        let hasLossless = usable.contains { $0.saveQuality?.lossless == true }
-        let exactYandex = known == nil && display.provider == .yandex && !usable.isEmpty
-        if !hasLossless && !exactYandex && (known == nil || usable.isEmpty) {
+        if var manual = manualAttempts(for: display, preferences: prefs) {
+            usable = await manual.prepareKnown()
+        } else if !usable.contains(where: { $0.saveQuality?.lossless == true }),
+                  !(known == nil && display.provider == .yandex && !usable.isEmpty),
+                  known == nil || usable.isEmpty {
             usable += await lookup(display, skipping: Set(offers.map(\.provider)), prefs: prefs)
         }
+        try Task.checkCancellation()
         guard !usable.isEmpty else { throw Self.reason(display, offers: offers, prefs: prefs) }
-        return SourceRanking.forSaving(usable).map { Self.saving($0, as: display) }
+        return SourceRanking.forSaving(usable, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
     }
 
-    /// План 29: все попытки упали — тот же трек у включённых источников, которых ещё не пробовали (только
-    /// подтверждённое совпадение), в порядке сохранения и под видом строки. YouTube под проверкой на робота → Яндекс;
-    /// Яндекс без Плюса → YouTube. Ничего — пусто.
-    public func fallbacks(for display: Candidate, skipping tried: Set<Provider>) async -> [SourceOffer] {
-        let found = await lookup(display, skipping: tried, prefs: preferences.current)
-        return SourceRanking.forSaving(found).map { Self.saving($0, as: display) }
+    public func manualAttempts(for display: Candidate, preferences prefs: SourcePreferences,
+                               including additional: [SourceOffer] = [], only: Set<Provider>? = nil) -> SourceAttempts? {
+        guard let order = prefs.priorityOrder else { return nil }
+        var offers = additional
+        let supplied = Set(additional.map(\.provider))
+        offers += (book.offers(for: display.id) ?? [Self.initialSaveAttempt(display)]).filter {
+            !supplied.contains($0.provider)
+        }
+        return SourceAttempts(display: display, offers: offers, sources: sources, preferences: prefs, order: order,
+                              use: .file, only: only, deadline: lookupDeadline)
     }
+
+    public func unavailableReason(for display: Candidate, preferences prefs: SourcePreferences) -> SourceAccessError {
+        Self.reason(display, offers: book.offers(for: display.id) ?? [Self.assumed(display)], prefs: prefs)
+    }
+
+    /// Повторный поиск подтверждённой версии у площадок, которых ещё не пробовали.
+    public func fallbacks(for display: Candidate, skipping tried: Set<Provider>,
+                          preferences snapshot: SourcePreferences? = nil) async -> [SourceOffer] {
+        let prefs = snapshot ?? preferences.current
+        let found = await lookup(display, skipping: tried, prefs: prefs)
+        return SourceRanking.forSaving(found, priority: prefs.priorityOrder).map { Self.saving($0, as: display) }
+    }
+
+    public var currentPreferences: SourcePreferences { preferences.current }
 
     /// Яндекс сейчас участвует (вход есть, Плюс не известен как отсутствующий).
     public var yandexReady: Bool { preferences.current.isActive(.yandex) }
@@ -56,28 +77,15 @@ public struct SourcePicker: Sendable {
     public func knownBest(for display: Candidate) -> SourceOffer? {
         let prefs = preferences.current
         let offers = book.offers(for: display.id) ?? [Self.assumed(display)]
-        return SourceRanking.forSaving(offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }).first
+        let usable = offers.filter { prefs.isActive($0.provider) && $0.saveQuality != nil }
+        return SourceRanking.forSaving(usable, priority: prefs.priorityOrder).first
     }
 
     /// Тот же трек у включённых источников, которых у строки ещё нет. Не успел или упал — просто без него:
     /// сохранение пойдёт из того, что есть.
     func lookup(_ display: Candidate, skipping: Set<Provider>, prefs: SourcePreferences) async -> [SourceOffer] {
-        let targets = sources.filter {
-            prefs.isActive($0.provider) && !skipping.contains($0.provider) && !($0 is any LinkClaimingSource)
-        }
-        guard !targets.isEmpty else { return [] }
-        let deadline = lookupDeadline
-        return await withTaskGroup(of: (Int, SourceOffer?).self) { group in
-            for (index, source) in targets.enumerated() {
-                group.addTask {
-                    let found = try? await Deadline.run(seconds: deadline) { try await source.lookup(display) }
-                    return (index, found?.first { $0.saveQuality != nil && Self.isConfirmed(display, $0) })
-                }
-            }
-            var out = [SourceOffer?](repeating: nil, count: targets.count)
-            for await (index, offer) in group { out[index] = offer }
-            return out.compactMap { $0 }
-        }
+        await SourceLookup.find(display, among: sources, preferences: prefs, skipping: skipping,
+                                deadline: lookupDeadline) { $0.saveQuality }
     }
 
     /// Тот же трек, и это подтверждено длительностями (известны обе) или альбомами (известны оба). У строки без
@@ -108,9 +116,21 @@ public struct SourcePicker: Sendable {
             SourceOffer(candidate: candidate, saveQuality: .yandexExpected, streamQuality: .yandexExpected)
         case .soundcloud:
             SourceOffer(candidate: candidate, saveQuality: .soundcloudExpected, streamQuality: .soundcloudExpected)
+        case .zaycev:
+            SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: SourceQuality(codec: .mp3, kbps: 0))
         case .fileImport, .mashup:
             SourceOffer(candidate: candidate, saveQuality: nil, streamQuality: nil)
         }
+    }
+
+    /// Без записи в книге очередь может проверить точный ID при получении ссылки.
+    /// Эта попытка не участвует в подписи «Файл» и не заменяет известное ограничение каталога.
+    private static func initialSaveAttempt(_ candidate: Candidate) -> SourceOffer {
+        let assumed = Self.assumed(candidate)
+        guard candidate.provider == .zaycev else { return assumed }
+        return SourceOffer(
+            candidate: candidate, saveQuality: SourceQuality(codec: .mp3, kbps: 0),
+            streamQuality: assumed.streamQuality)
     }
 
     /// Предложение под видом строки: название, артист, альбом и обложка — как в строке, которую видел пользователь;

@@ -68,6 +68,23 @@ struct LocalEngineTests {
         await engine.stop()
     }
 
+    @Test func changesTrackFormatAfterPause() async throws {
+        let (paths, _) = try EngineFixtures.makeLibrary([("stereo", 4, 48_000)])
+        let mono = item(2, "mono", in: paths)
+        try EngineFixtures.writeTone(mono.url, seconds: 4, rate: 44_100, channels: 1)
+        let stereo = item(1, "stereo", in: paths)
+        let engine = LocalEngine(processor: nil, outputVolume: 0, log: { _ in })
+
+        for track in [stereo, mono, stereo] {
+            _ = try await engine.play([track], from: 0.5, autoplay: true)
+            let position = try #require(engine.position())
+            #expect(position.token == track.token)
+            #expect(abs(position.seconds - 0.5) < 0.1)
+            await engine.pause()
+        }
+        await engine.stop()
+    }
+
     /// Перемотка на паузе до первого старта считает кадр по частоте файла (44,1 кГц), а не по подключению.
     @Test func seekOnPauseUsesFileRate() async throws {
         let (paths, _) = try EngineFixtures.makeLibrary([("a", 4, 44_100)])

@@ -1,8 +1,8 @@
-import SwiftUI
-import UIKit
 import Downloader
 import Presentation
 import Sourcing
+import SwiftUI
+import UIKit
 
 /// «Поиск»: ищет на лету, пока печатаешь. Сверху «Лучшие совпадения» YouTube Music (исполнитель, альбомы, треки),
 /// ниже — остальные треки. Тап по треку — слушать, ⤓ — сохранить, тап по альбому или исполнителю — его страница.
@@ -16,14 +16,14 @@ struct SearchView: View {
     @State private var clipboardHasLink = false
 
     var body: some View {
-        @Bindable var app = app
+        @Bindable var navigation = app.navigation
         @Bindable var search = app.search
         let top = search.top
         let hasTop = top.artist != nil || !top.albums.isEmpty || !top.tracks.isEmpty
         let videos = search.videos
         let isEmptyQuery = search.query.trimmingCharacters(in: .whitespaces).isEmpty
         let history = app.searchHistory.online
-        NavigationStack(path: $app.searchPath) {
+        NavigationStack(path: $navigation.searchPath) {
             List {
                 if isEmptyQuery && clipboardHasLink {
                     PasteLinkRow { text in search.query = text }
@@ -123,11 +123,16 @@ struct SearchView: View {
                 }
             }
             .trackListStyle()
-            .environment(\.onSearchInteract, isEmptyQuery ? nil : { interaction in
-                if case .online(let candidate) = interaction {
-                    app.searchHistory.recordOnline(candidate)
-                }
-            })
+            .environment(
+                \.onSearchInteract,
+                isEmptyQuery
+                    ? nil
+                    : { interaction in
+                        if case .online(let candidate) = interaction {
+                            app.searchHistory.recordOnline(candidate)
+                        }
+                    }
+            )
             .overlay {
                 if search.isSearching && search.results.isEmpty && !hasTop { ProgressView() }
             }
@@ -158,7 +163,8 @@ struct SearchView: View {
                 // Ссылку чаще всего копируют в другом приложении: проверяем при каждом возвращении.
                 if scenePhase == .active { await refreshClipboard() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification))
+            { _ in
                 Task { await refreshClipboard() }
             }
         }
@@ -177,12 +183,18 @@ struct SearchView: View {
         case .track(let candidate):
             row(candidate)
         case .album(let browseID):
-            LinkAlbumRow(model: app.linkAlbum?.target == .browseID(browseID) ? app.linkAlbum : nil) {
+            LinkAlbumRow(
+                model: app.navigation.linkAlbum?.target == .browseID(browseID)
+                    ? app.navigation.linkAlbum : nil
+            ) {
                 searchFocused = false
                 app.openLinkAlbum(browseID: browseID)
             }
         case .artist(let browseID):
-            LinkArtistRow(model: app.linkArtist?.target == .browseID(browseID, name: nil) ? app.linkArtist : nil) {
+            LinkArtistRow(
+                model: app.navigation.linkArtist?.target == .browseID(browseID, name: nil)
+                    ? app.navigation.linkArtist : nil
+            ) {
                 searchFocused = false
                 app.openLinkArtist(browseID: browseID)
             }
@@ -226,7 +238,8 @@ private struct PasteLinkRow: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text("В буфере ссылка").lineLimit(1)
-                Text("Трек, альбом или исполнитель").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("Трек, альбом или исполнитель").font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .layoutPriority(1)
             Spacer(minLength: 0)
@@ -251,10 +264,13 @@ private struct LinkAlbumRow: View {
         } else {
             Button(action: onTap) {
                 HStack(spacing: 12) {
-                    CoverImage(artwork: nil, size: TrackRowStyle.artwork, cornerRadius: TrackRowStyle.artworkRadius)
+                    CoverImage(
+                        artwork: nil, size: TrackRowStyle.artwork,
+                        cornerRadius: TrackRowStyle.artworkRadius)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Альбом по ссылке").font(TrackRowStyle.titleFont).lineLimit(1)
-                        Text(status).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary).lineLimit(2)
+                        Text(status).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
@@ -284,11 +300,15 @@ private struct LinkArtistRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                CoverImage(artwork: model?.page?.photoURL.map { .remote($0) }, size: TrackRowStyle.artwork)
-                    .clipShape(Circle())
+                CoverImage(
+                    artwork: model?.page?.photoURL.map { .remote($0) }, size: TrackRowStyle.artwork
+                )
+                .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model?.page?.name ?? "Исполнитель по ссылке").font(TrackRowStyle.titleFont).lineLimit(1)
-                    Text(status).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary).lineLimit(2)
+                    Text(model?.page?.name ?? "Исполнитель по ссылке").font(TrackRowStyle.titleFont)
+                        .lineLimit(1)
+                    Text(status).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -318,8 +338,10 @@ private struct ArtistRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                CoverImage(artwork: artist.thumbnailURL.map { .remote($0) }, size: TrackRowStyle.artwork)
-                    .clipShape(Circle())
+                CoverImage(
+                    artwork: artist.thumbnailURL.map { .remote($0) }, size: TrackRowStyle.artwork
+                )
+                .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(artist.name).font(TrackRowStyle.titleFont).lineLimit(1)
                     Text("Исполнитель").font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary)
@@ -344,11 +366,13 @@ private struct AlbumRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                CoverImage(artwork: album.thumbnailURL.map { .remote($0) }, size: TrackRowStyle.artwork,
-                           cornerRadius: TrackRowStyle.artworkRadius)
+                CoverImage(
+                    artwork: album.thumbnailURL.map { .remote($0) }, size: TrackRowStyle.artwork,
+                    cornerRadius: TrackRowStyle.artworkRadius)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(album.title).font(TrackRowStyle.titleFont).lineLimit(1)
-                    Text(subtitle).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(TrackRowStyle.subtitleFont).foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -362,12 +386,14 @@ private struct AlbumRow: View {
     }
 
     private var subtitle: String {
-        let kind = switch album.kind {
-        case .album: "Альбом"
-        case .single: "Сингл"
-        case .ep: "EP"
-        }
-        return [kind, album.artist, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+        let kind =
+            switch album.kind {
+            case .album: "Альбом"
+            case .single: "Сингл"
+            case .ep: "EP"
+            }
+        return [kind, album.artist, album.year.map(String.init)].compactMap { $0 }.joined(
+            separator: " · ")
     }
 }
 
@@ -382,11 +408,15 @@ struct SearchRow: View {
 
     var body: some View {
         let player = app.player
-        let playing = player.nowPlaying?.id == candidate.id || player.current?.sourceKey == app.libraryKey(for: candidate)
-        TrackListRow(leading: .artwork(candidate.thumbnailURL.map { .remote($0) }), title: candidate.title,
-                     subtitle: popularity == nil ? Formatting.subtitle(candidate) : nil,
-                     playback: TrackRowPlayback(current: playing, isPlaying: player.isPlaying),
-                     resolving: app.listening.pending?.id == candidate.id, action: onListen) {
+        let playing =
+            player.nowPlaying?.id == candidate.id
+            || player.current?.sourceKey == app.libraryKey(for: candidate)
+        TrackListRow(
+            leading: .artwork(candidate.thumbnailURL.map { .remote($0) }), title: candidate.title,
+            subtitle: popularity == nil ? Formatting.subtitle(candidate) : nil,
+            playback: TrackRowPlayback(current: playing, isPlaying: player.isPlaying),
+            resolving: app.listening.pending?.id == candidate.id, action: onListen
+        ) {
             if let popularity {
                 PopularityLine(popularity: popularity, subtitle: Formatting.subtitle(candidate))
             }
@@ -398,7 +428,9 @@ struct SearchRow: View {
             SaveControl(candidate: candidate)
                 .frame(width: TrackRowStyle.hit, height: TrackRowStyle.hit)
         }
-        .accessibilityHint(app.isSaved(candidate) ? "Играть из библиотеки" : "Слушать без сохранения")
+        .accessibilityHint(
+            app.isSaved(candidate) ? "Играть из библиотеки" : "Слушать без сохранения"
+        )
         .contextMenu {
             CandidateMenuItems(candidate: candidate)
         }

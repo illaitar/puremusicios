@@ -20,7 +20,9 @@ extension AppModel {
             } catch is CancellationError {
                 return nil
             } catch {
-                DebugLog.append("live cover: анализ \(trackID) не получен: \(error)", paths: paths)
+                if !Task.isCancelled {
+                    DebugLog.append("live cover: анализ \(trackID) не получен: \(error)", paths: paths)
+                }
                 return nil
             }
         }

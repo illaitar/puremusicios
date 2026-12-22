@@ -109,7 +109,7 @@ enum DemoLibrary {
             try? await Task.sleep(for: .milliseconds(100))
         }
         switch defaults.string(forKey: "NDemoOpen") {
-        case "home": app.tab = .home
+        case "home": app.navigation.tab = .home
         case "liked": app.openMine(.liked)
         case "tracks": app.openMine(.tracks)
         case "playlist":
@@ -136,7 +136,7 @@ enum DemoLibrary {
             app.player.pause()
         }
         if defaults.bool(forKey: "NDemoNowPlaying") {
-            app.showsNowPlaying = true
+            app.navigation.showsNowPlaying = true
         }
     }
 

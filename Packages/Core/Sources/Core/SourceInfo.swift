@@ -9,6 +9,8 @@ public enum Provider: String, Codable, Sendable, CaseIterable {
     case yandex
     /// План 30: SoundCloud (веб-API v2, AAC 160 по HLS → наш Opus/CAF); providerID — «<id>/<путь страницы>».
     case soundcloud
+    /// Гостевой поток Zaycev.net. providerID — числовой id записи в каталоге.
+    case zaycev
 }
 
 /// Кодек. rawValue лежит в базе. Не AudioCodec: так называется typedef в AudioToolbox.

@@ -5,6 +5,7 @@ import Core
 /// Какие источники включены (Настройки → «Источники»). В приложении это ключи SettingsStore
 /// `sources.disabled` (rawValue выключенных и `youtubeVideos` — выключенные «Видео YouTube») и `sources.jamendoClientID`.
 public struct SourcePreferences: Equatable, Sendable {
+    public static let defaultPriority: [Provider] = [.youtube, .yandex, .soundcloud, .archive, .jamendo, .zaycev]
     /// Имя «Видео YouTube» в `sources.disabled`. Это не `Provider`: видео идут тем же YouTube (задача 6б).
     public static let videosRaw = "youtubeVideos"
 
@@ -15,20 +16,27 @@ public struct SourcePreferences: Equatable, Sendable {
     /// План 29: вход в Яндекс и Плюс. Яндекс участвует в поиске и сохранении только `.ready` (как Jamendo — с ключом):
     /// без входа файла не дадут, без Плюса — только отрывки.
     public var yandex: YandexAccess
+    /// nil сохраняет автоматические правила выбора файла и потока.
+    public let priorityOrder: [Provider]?
 
     public init(disabled: Set<Provider> = [], videosDisabled: Bool = false, jamendoClientID: String = "",
-                yandex: YandexAccess = .signedOut) {
+                yandex: YandexAccess = .signedOut, priority: [Provider] = []) {
         self.disabled = disabled
         self.videosDisabled = videosDisabled
         self.jamendoClientID = jamendoClientID
         self.yandex = yandex
+        let supported = Set(Self.defaultPriority)
+        var seen = Set<Provider>()
+        let ordered = priority.filter { supported.contains($0) && seen.insert($0).inserted }
+        priorityOrder = ordered.isEmpty ? nil : ordered + Self.defaultPriority.filter { !seen.contains($0) }
     }
 
     /// Из значений настроек; незнакомые имена пропускаются.
-    public init(disabledRaw: [String], jamendoClientID: String, yandex: YandexAccess = .signedOut) {
+    public init(disabledRaw: [String], jamendoClientID: String, yandex: YandexAccess = .signedOut,
+                priorityRaw: [String] = []) {
         self.init(disabled: Set(disabledRaw.compactMap(Provider.init(rawValue:))),
                   videosDisabled: disabledRaw.contains(Self.videosRaw), jamendoClientID: jamendoClientID,
-                  yandex: yandex)
+                  yandex: yandex, priority: priorityRaw.compactMap(Provider.init(rawValue:)))
     }
 
     /// Для записи в настройки: по алфавиту, чтобы запись не менялась без причины.

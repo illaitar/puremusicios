@@ -252,6 +252,30 @@ struct SoundCloudSaveTests {
 
     // MARK: - Пауза сети YouTube
 
+    @Test(arguments: [false, true])
+    func manualPriorityDownloadsSoundCloudFirst(whileYouTubeIsPaused: Bool) async throws {
+        let prefs = SourcePreferences(yandex: .ready, priority: [.soundcloud, .yandex, .youtube])
+        let youtube = SourcePicker.assumed(Self.row)
+        let s = try setup(display: Self.row, offers: [youtube, Self.yandexTwin, Self.soundcloudOffer],
+                          prefs: prefs, youtubeBlocked: whileYouTubeIsPaused)
+        let group = whileYouTubeIsPaused ? SaveRouter.backgroundGroup : nil
+        let states = await collectRouted(await s.router.save(Self.row, group: group))
+        let trackID = try #require(savedTrackID(states))
+        #expect(s.calls.all == [.soundcloud])
+        #expect(s.soundcloudLookups.lookups.all.isEmpty && s.yandexLookups.lookups.all.isEmpty)
+        #expect(try s.store.trackDetails(id: trackID)?.provider == .soundcloud)
+    }
+
+    @Test func manualFallbackChecksMissingYandexBeforeKnownSoundCloud() async throws {
+        let settings = SourcePreferences(yandex: .ready, priority: [.youtube, .yandex, .soundcloud])
+        let s = try setup(display: Self.row, offers: [SourcePicker.assumed(Self.row), Self.soundcloudOffer],
+                          yandexError: nil, yandexLookup: [Self.yandexTwin], prefs: settings)
+        let trackID = try #require(savedTrackID(await collectRouted(await s.router.save(Self.row))))
+        #expect(s.calls.all == [.youtube, .yandex])
+        #expect(s.yandexLookups.lookups.all == [Self.row.id])
+        #expect(try s.store.trackDetails(id: trackID)?.provider == .yandex)
+    }
+
     /// Фоновая задача YouTube при паузе, в Яндекс не вошли — уверенное совпадение у SoundCloud; YouTube не тронут.
     @Test func backgroundJobDuringYouTubePauseIsRescuedBySoundCloud() async throws {
         let s = try setup(display: Self.row, offers: nil, soundcloudLookup: [Self.soundcloudOffer],

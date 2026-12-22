@@ -86,13 +86,13 @@ final class ReleaseNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     private func open(_ target: Target?) async {
         guard let target, case .ready(let model) = await AppBoot.startOnce() else { return }
-        model.showsNowPlaying = false
+        model.navigation.showsNowPlaying = false
         switch target {
         case .release(let ref):
             model.openAlbum(.ref(ref))
             await model.follows.markOpened(browseID: ref.browseID)
         case .shelf:
-            model.tab = .home
+            model.navigation.tab = .home
             revealShelf += 1
         }
     }

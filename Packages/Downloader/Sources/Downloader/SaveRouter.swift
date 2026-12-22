@@ -37,6 +37,8 @@ public actor SaveRouter {
     /// Группа фоновых задач очереди загрузок (`DownloadJobs.group`): только им при паузе YouTube не пробуют YouTube.
     public static let backgroundGroup = "download-jobs"
 
+    public static let youtubeRescueProviders: Set<Provider> = [.yandex, .soundcloud, .zaycev]
+
     /// Идущее сохранение строки: группа («Скачать альбом», «Скачать всё»), текущая попытка (источник и ключ
     /// в его очереди), остановлено ли.
     struct Run {
@@ -181,13 +183,19 @@ public actor SaveRouter {
             return
         }
         emit(RoutedState(state: .resolving, provider: display.provider))
-        if display.provider == .youtube, group == Self.backgroundGroup, youtubeBlocked() {
-            await runDuringBlock(display, token: token, group: group, emit: emit)
+        let prefs = picker.currentPreferences
+        let blocked = display.provider == .youtube && group == Self.backgroundGroup && youtubeBlocked()
+        if prefs.priorityOrder != nil {
+            await runManual(display, token: token, group: group, preferences: prefs, blocked: blocked, emit: emit)
+            return
+        }
+        if blocked {
+            await runDuringBlock(display, token: token, group: group, preferences: prefs, emit: emit)
             return
         }
         let attempts: [SourceOffer]
         do {
-            attempts = try await picker.attempts(for: display)
+            attempts = try await picker.attempts(for: display, preferences: prefs)
         } catch let error as SourceAccessError {
             emit(RoutedState(state: .failed(DownloadFailure(access: error)), provider: error.provider ?? display.provider))
             return
@@ -204,11 +212,11 @@ public actor SaveRouter {
         }
         // Все упали (не «нет места», не запись, не остановка) — тот же трек у тех, кого ещё не пробовали.
         var more: [SourceOffer] = []
-        // Известный id Яндекса (сопоставление импорта) надёжнее поиска: он идёт первым и поиск Яндекса заменяет.
-        if display.provider == .youtube, !tried.contains(.yandex), let mapped = mappedYandexOffer(for: display) {
-            more.append(mapped)
+        if !tried.contains(.yandex), let mapped = mappedYandexOffer(for: display, preferences: prefs) {
+            more = [mapped]
         }
-        more += await picker.fallbacks(for: display, skipping: tried.union(more.isEmpty ? [] : [.yandex]))
+        more += await picker.fallbacks(for: display, skipping: tried.union(more.map(\.provider)),
+                                       preferences: prefs)
         more = more.filter { queues[$0.provider] != nil }
         if !more.isEmpty, !stopped(display.id, token) {
             DebugLog.append("save \(display.id) fallback after=\(tried.map(\.rawValue).sorted().joined(separator: ",")) "
@@ -219,27 +227,53 @@ public actor SaveRouter {
         emit(last)
     }
 
+    private func runManual(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
+                           blocked: Bool, emit: @Sendable (RoutedState) -> Void) async {
+        let available = Set(queues.keys)
+        let eligible = blocked ? available.intersection(Self.youtubeRescueProviders) : available
+        let mapped = mappedYandexOffer(for: display, preferences: preferences)
+        guard var choices = picker.manualAttempts(for: display, preferences: preferences,
+                                                  including: [mapped].compactMap { $0 }, only: eligible) else { return }
+        let reason = picker.unavailableReason(for: display, preferences: preferences)
+        let blockedState = RoutedState(state: .failed(.youtubeBlocked), provider: .youtube)
+        var last = RoutedState(state: .failed(DownloadFailure(access: reason)), provider: reason.provider ?? display.provider)
+        var tried = Set<Provider>()
+        while !stopped(display.id, token) {
+            let offers = await choices.next().map { SourcePicker.saving($0, as: display) }
+            if offers.isEmpty { break }
+            if case .finished = await tryOffers(offers, display: display, token: token, group: group, tried: &tried,
+                                               last: &last, emit: emit) { return }
+        }
+        if stopped(display.id, token) {
+            emit(RoutedState(state: .cancelled, provider: last.provider))
+        } else {
+            emit(blocked ? blockedState : last)
+        }
+    }
+
     /// Пауза сети YouTube, фоновая задача строки YouTube: YouTube не трогаем. Сначала известный Яндекс (сопоставление
     /// импорта); не он или не отдал — один короткий поиск уверенного совпадения у Яндекса (если ещё не пробовали)
-    /// и SoundCloud (план 30), попытки по порядку сохранения, под видом строки. Ничего — итог «YouTube не пускает»:
-    /// задача откладывается без траты попытки, как раньше.
-    func runDuringBlock(_ display: Candidate, token: UUID, group: String?, emit: @Sendable (RoutedState) -> Void) async {
+    /// и других резервных источников. Если файл не найден, задача откладывается без траты попытки.
+    func runDuringBlock(_ display: Candidate, token: UUID, group: String?, preferences: SourcePreferences,
+                        emit: @Sendable (RoutedState) -> Void) async {
         let walled = RoutedState(state: .failed(.youtubeBlocked), provider: .youtube)
         var tried = Set<Provider>()
         var last = walled
-        if queues[.yandex] != nil, let mapped = mappedYandexOffer(for: display) {
+        let mapped = mappedYandexOffer(for: display, preferences: preferences)
+        if queues[.yandex] != nil, let mapped {
             DebugLog.append("save \(display.id) youtube paused, via=\(mapped.candidate.id)", paths: store.paths)
             if case .finished = await tryOffers([mapped], display: display, token: token, group: group, tried: &tried,
                                                 last: &last, emit: emit) { return }
         }
-        var wanted = Set<Provider>()
-        if queues[.yandex] != nil, picker.yandexReady, !tried.contains(.yandex) { wanted.insert(.yandex) }
-        if queues[.soundcloud] != nil { wanted.insert(.soundcloud) }
+        let wanted = Self.youtubeRescueProviders.subtracting(tried).filter {
+            queues[$0] != nil && preferences.isActive($0)
+        }
         guard !wanted.isEmpty else {
             emit(walled)
             return
         }
-        let offers = await picker.fallbacks(for: display, skipping: Set(Provider.allCases).subtracting(wanted))
+        let offers = await picker.fallbacks(for: display, skipping: Set(Provider.allCases).subtracting(wanted),
+                                            preferences: preferences)
             .filter { wanted.contains($0.provider) }
         guard !offers.isEmpty else {
             emit(walled)
@@ -256,8 +290,8 @@ public actor SaveRouter {
 
     /// Трек Яндекса, с которым строка YouTube сопоставлена при импорте (план 09), как предложение под видом строки.
     /// Только при работающем Яндексе; нет сопоставления — nil.
-    func mappedYandexOffer(for display: Candidate) -> SourceOffer? {
-        guard display.provider == .youtube, picker.yandexReady,
+    func mappedYandexOffer(for display: Candidate, preferences: SourcePreferences) -> SourceOffer? {
+        guard display.provider == .youtube, preferences.isActive(.yandex),
               let track = try? store.yandexTrack(mappedTo: display.provider, providerID: display.providerID)
         else { return nil }
         let offer = SourceOffer(candidate: Candidate(yandex: track), saveQuality: .yandexExpected,

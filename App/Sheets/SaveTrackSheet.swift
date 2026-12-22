@@ -25,7 +25,7 @@ private struct RecognitionSheetHost: ViewModifier {
                 SaveTrackSheet(proposal: proposal)
             }
             .onChange(of: recognition.proposal, initial: true) { sync() }
-            .onChange(of: app.showsNowPlaying) { sync() }
+            .onChange(of: app.navigation.showsNowPlaying) { sync() }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 sync()
                 guard phase == .active else { return }
@@ -40,7 +40,7 @@ private struct RecognitionSheetHost: ViewModifier {
             return
         }
         if shown?.id == proposal.id { return }
-        if scenePhase == .active && !app.showsNowPlaying { shown = proposal }
+        if scenePhase == .active && !app.navigation.showsNowPlaying { shown = proposal }
     }
 }
 

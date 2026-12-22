@@ -11,12 +11,16 @@ import Settings
 extension AppModel {
     /// Переход между соседями очереди; nil — обычный стык.
     func plannedCrossfade(from: QueueEntry, to: QueueEntry) -> Crossfade? {
-        guard settings[.beatTransitions], settings[.localEngine], player.isShuffled || isRadio(to),
+        guard from.supportsBeatAnalysis, to.supportsBeatAnalysis, canPlanBeatTransition(to: to),
               let outgoing = transitionAnalysis(from.content), let incoming = transitionAnalysis(to.content),
               let plan = TransitionPlanner.plan(from: outgoing, to: incoming,
                                                 nudgeCap: Double(settings[.tempoNudgeCap]) / 100) else { return nil }
         return Crossfade(exitSeconds: plan.exitSeconds, entrySeconds: plan.entrySeconds,
                          overlapSeconds: plan.overlapSeconds, outgoingRate: plan.outgoingRate)
+    }
+
+    private func canPlanBeatTransition(to: QueueEntry) -> Bool {
+        settings[.beatTransitions] && settings[.localEngine] && (player.isShuffled || isRadio(to))
     }
 
     /// Анализ элемента из кэша: трек — текущей версии файла, поток YouTube — по записи хранилища, скачанной целиком.
@@ -66,26 +70,43 @@ extension AppModel {
             }
         }
         Task { [weak self] in
-            for await _ in Observations({ player.currentIndex }) {
-                guard let self else { return }
-                self.prepareStreamAnalyses()
+            var previous: [String] = []
+            var polling: Task<Void, Never>?
+            defer {
+                polling?.cancel()
+                self?.transitions.retainStreamAnalyses(for: [])
             }
-        }
-        Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard let self else { return }
-                if player.isPlaying { self.prepareStreamAnalyses() }
+            for await videos in Observations({ [weak self] in self?.streamTransitionVideos ?? [] }) {
+                guard self != nil else { return }
+                guard videos != previous else { continue }
+                previous = videos
+                polling?.cancel()
+                polling = nil
+                self?.transitions.retainStreamAnalyses(for: Set(videos))
+                guard !videos.isEmpty else { continue }
+                polling = Task { [weak self] in
+                    while !Task.isCancelled {
+                        guard self != nil else { return }
+                        self?.prepareStreamAnalyses(videos)
+                        try? await Task.sleep(for: .seconds(10))
+                    }
+                }
             }
         }
     }
 
-    /// Текущий и три следующих: потоки YouTube, скачанные целиком, — в анализ (в фоне, по одному).
-    func prepareStreamAnalyses() {
-        guard settings[.beatTransitions], settings[.localEngine], let index = player.currentIndex else { return }
-        for entry in player.queue.dropFirst(index).prefix(4) {
-            guard case .stream(let request) = entry.content, let videoID = Self.youtubeVideoID(request.id),
-                  let file = bytes.complete(videoID: videoID) else { continue }
+    private var streamTransitionVideos: [String] {
+        guard player.isPlaying, settings[.beatTransitions], settings[.localEngine],
+              let index = player.currentIndex else { return [] }
+        return QueueEntry.videoIDsForBeatTransitions(in: player.queue, from: index, repeatMode: player.repeatMode) { _, incoming in
+            canPlanBeatTransition(to: incoming)
+        }
+    }
+
+    /// Анализируем только целиком скачанные потоки, которые нужны для запланированных переходов.
+    private func prepareStreamAnalyses(_ videos: [String]) {
+        for videoID in videos {
+            guard let file = bytes.complete(videoID: videoID) else { continue }
             transitions.prepareStream(videoID: videoID, fileURL: file.fileURL)
         }
     }

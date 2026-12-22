@@ -162,7 +162,7 @@ struct CollectionWaveButton: View {
 
     /// Поле рисуется, только пока кнопку видно: «Моё», в прокрутке, ничего поверх, приложение активно.
     private var isVisible: Bool {
-        shown && inScroll && scenePhase == .active && app.tab == .mine && !app.showsNowPlaying && !app.eq.showsScreen
+        shown && inScroll && scenePhase == .active && app.navigation.tab == .mine && !app.navigation.showsNowPlaying && !app.eq.showsScreen
     }
 }
 
